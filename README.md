@@ -5,7 +5,7 @@
 **Sovereign Data Engineering for Synthetic Data Generation**
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![React 18](https://img.shields.io/badge/react-18-61dafb.svg)](https://reactjs.org/)
+[![Next.js 14](https://img.shields.io/badge/Next.js-14-black.svg)](https://nextjs.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
 </div>
@@ -31,25 +31,47 @@ Sudopod is a scalable, highly extensible platform for generating realistic synth
 
 ```
 sudopod/
-├── backend/                 # FastAPI Python backend
+├── backend/                    # FastAPI Python backend
 │   ├── app/
-│   │   ├── api/            # REST API endpoints
-│   │   ├── core/           # Configuration & security
-│   │   ├── connectors/     # Data source connectors
-│   │   ├── analyzers/      # Schema, pattern, PII analysis
-│   │   ├── generators/     # Synthetic data generation
-│   │   ├── models/         # Pydantic schemas
-│   │   └── services/       # Business logic & pipeline
-│   └── main.py             # Application entry point
-├── frontend/               # React TypeScript frontend
+│   │   ├── api/               # REST API endpoints
+│   │   ├── core/              # Configuration & settings
+│   │   ├── connectors/        # Data source connectors
+│   │   ├── analyzers/         # Schema, pattern, PII analysis
+│   │   ├── generators/        # Synthetic data generation
+│   │   ├── models/            # Pydantic schemas
+│   │   └── services/          # Business logic & pipeline
+│   ├── tests/                 # Unit & integration tests
+│   │   ├── unit/             # Unit tests
+│   │   └── integration/      # Integration tests
+│   ├── pyproject.toml         # uv package configuration
+│   └── main.py                # Application entry point
+├── frontend/                   # Next.js 14 TypeScript frontend
 │   ├── src/
-│   │   ├── components/     # React components
-│   │   ├── pages/          # Page components
-│   │   ├── services/       # API & WebSocket services
-│   │   └── store/          # Zustand state management
-│   └── package.json
-└── docker-compose.yml      # Container orchestration
+│   │   ├── app/              # Next.js App Router pages
+│   │   ├── components/       # React components
+│   │   ├── lib/              # API client & utilities
+│   │   └── types/            # TypeScript types
+│   ├── e2e/                   # Playwright E2E tests
+│   ├── next.config.mjs        # Next.js configuration
+│   ├── tailwind.config.ts     # Tailwind CSS configuration
+│   └── package.json           # pnpm dependencies
+└── docker-compose.yml         # Container orchestration
 ```
+
+## Tech Stack
+
+### Backend
+- **Framework**: FastAPI
+- **Package Manager**: uv with pyproject.toml
+- **Testing**: pytest with pytest-asyncio
+- **Environment**: Settings with `SUDOPOD_` prefix
+
+### Frontend
+- **Framework**: Next.js 14 (App Router)
+- **Package Manager**: pnpm
+- **Styling**: Tailwind CSS (dark theme default)
+- **E2E Testing**: Playwright
+- **Build Output**: Standalone
 
 ## Quick Start
 
@@ -74,15 +96,17 @@ open http://localhost:3000
 ```bash
 cd backend
 
-# Create virtual environment
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
+# Install uv if not already installed
+curl -LsSf https://astral.sh/uv/install.sh | sh
 
-# Install dependencies
-pip install -r requirements.txt
+# Create virtual environment and install dependencies
+uv sync
+
+# Create .env file from example
+cp .env.example .env
 
 # Run the server
-python main.py
+uv run python main.py
 ```
 
 #### Frontend
@@ -90,11 +114,40 @@ python main.py
 ```bash
 cd frontend
 
-# Install dependencies
-npm install
+# Install dependencies with pnpm
+pnpm install
 
 # Run development server
-npm run dev
+pnpm dev
+
+# Build for production
+pnpm build
+
+# Run E2E tests
+pnpm test:e2e
+```
+
+## Environment Configuration
+
+All backend environment variables use the `SUDOPOD_` prefix:
+
+```bash
+# Copy example env file
+cp backend/.env.example backend/.env
+```
+
+Key variables:
+```bash
+SUDOPOD_ENVIRONMENT=development
+SUDOPOD_DEBUG=true
+SUDOPOD_SECRET_KEY=your-secret-key-here
+SUDOPOD_DATABASE_URL=sqlite:///./sudopod.db
+
+# Privacy defaults
+SUDOPOD_DEFAULT_EPSILON=1.0
+SUDOPOD_DEFAULT_DELTA=1e-5
+SUDOPOD_K_ANONYMITY=5
+SUDOPOD_L_DIVERSITY=3
 ```
 
 ## Usage
@@ -120,18 +173,18 @@ On the **Dashboard**:
 
 ### 3. Train and Seed
 
-Click the **Train & Seed** button and watch the magic happen!
+Click the **Start Generation** button and watch the magic happen!
 
-The pipeline will:
+The 9-stage pipeline will:
 1. **Connect** to your data source
-2. **Discover** schema and relationships
-3. **Analyze** data patterns
-4. **Map** relationships and hierarchies
-5. **Classify** sensitivity levels
-6. **Train** generation models (in secure enclave)
-7. **Plan** generation order
-8. **Seed** synthetic data
-9. **Validate** output quality
+2. **Analyze Schema** - discover tables and columns
+3. **Detect PII** - identify sensitive data patterns
+4. **Learn Patterns** - analyze data distributions
+5. **Discover Relations** - map foreign key relationships
+6. **Train Models** - build generation models (in secure enclave)
+7. **Plan Generation** - create execution order
+8. **Generate Data** - produce synthetic records
+9. **Validate Output** - ensure quality and privacy
 
 ### 4. Sudo Won!
 
@@ -144,7 +197,6 @@ When complete, celebrate with the "Sudo Won!" victory animation and export your 
 Sensitive financial data (salaries, billing rates) is protected using differential privacy:
 
 ```python
-# Configure epsilon (privacy budget)
 privacy = PrivacyProfile(
     epsilon=1.0,      # Lower = more private (typical: 0.1-10)
     delta=1e-5,       # Probability of breach
@@ -162,17 +214,7 @@ Automatic detection and replacement of:
 
 ### Stylometric Protection
 
-Feedback and evaluation text is generated using synthetic personas, preventing author attribution:
-
-```python
-# Personas available:
-- Formal Mentor
-- Direct Critic
-- Enthusiastic Cheerleader
-- Analytical Observer
-- Supportive Coach
-- Pragmatic Advisor
-```
+Feedback and evaluation text is generated using synthetic personas, preventing author attribution.
 
 ### Multi-View Generation
 
@@ -183,6 +225,41 @@ Generate different views for different audiences:
 | Dev/Test | Banded (Band A-E) | Synthetic | UI testing, development |
 | Analytics | DP-protected | Synthetic | Statistical analysis |
 | Full | Original patterns | Synthetic | Internal research |
+
+## Testing
+
+### Backend Tests
+
+```bash
+cd backend
+
+# Run all tests
+uv run pytest
+
+# Run unit tests only
+uv run pytest tests/unit/
+
+# Run integration tests
+uv run pytest tests/integration/
+
+# Run with coverage
+uv run pytest --cov=app
+```
+
+### Frontend Tests
+
+```bash
+cd frontend
+
+# Run linting
+pnpm lint
+
+# Run E2E tests
+pnpm test:e2e
+
+# Run E2E tests with UI
+pnpm test:e2e:ui
+```
 
 ## API Reference
 
@@ -214,76 +291,39 @@ POST /api/v1/sources/{id}/test
 
 ```bash
 # Start generation
-POST /api/v1/generate/train-and-seed
+POST /api/v1/generate
 {
   "source_id": "uuid",
   "tables": ["employees", "departments"],
-  "row_multiplier": 1.5,
+  "row_count": 1000,
   "view_type": "dev_test"
 }
 
 # Get job status
-GET /api/v1/jobs/{job_id}/status
+GET /api/v1/jobs/{job_id}
 
-# Get generated data
-GET /api/v1/jobs/{job_id}/data
-
-# Export data
-POST /api/v1/jobs/{job_id}/export
-{
-  "format": "csv"
-}
+# Cancel job
+POST /api/v1/jobs/{job_id}/cancel
 ```
 
 ### WebSocket
 
-Connect to `/api/v1/ws/status` for real-time pipeline updates:
+Connect to `/ws/jobs/{job_id}` for real-time pipeline updates:
 
 ```javascript
-const ws = new WebSocket('ws://localhost:8000/api/v1/ws/status')
+const ws = new WebSocket('ws://localhost:8000/ws/jobs/{job_id}')
 
 ws.onmessage = (event) => {
-  const { event, data } = JSON.parse(event.data)
+  const { type, payload } = JSON.parse(event.data)
 
-  switch (event) {
-    case 'stage_started':
-    case 'stage_completed':
-    case 'table_progress':
-    case 'sudo_won':
+  switch (type) {
+    case 'stage_update':
+    case 'progress_update':
+    case 'job_complete':
+    case 'error':
       // Handle updates
   }
 }
-```
-
-## Configuration
-
-### Environment Variables
-
-```bash
-# Backend
-DATABASE_URL=sqlite:///./sudopod.db
-REDIS_URL=redis://localhost:6379/0
-SECRET_KEY=your-secret-key
-ENVIRONMENT=development
-DEBUG=true
-
-# Privacy defaults
-DEFAULT_EPSILON=1.0
-DEFAULT_DELTA=1e-5
-K_ANONYMITY_THRESHOLD=5
-```
-
-### Privacy Profile
-
-```python
-PrivacyProfile(
-    epsilon=1.0,              # DP budget
-    delta=1e-5,               # DP delta
-    k_anonymity=5,            # Minimum group size
-    l_diversity=3,            # Sensitive value diversity
-    salary_view="banded",     # banded, dp_protected, full
-    feedback_personas=True,   # Use synthetic personas
-)
 ```
 
 ## Extending Sudopod
