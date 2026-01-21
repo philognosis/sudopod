@@ -1,160 +1,124 @@
-import { useEffect, useState } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
-import { Trophy, Sparkles, X } from 'lucide-react'
-import { useStore } from '../store'
+"use client";
 
-export function VictoryOverlay() {
-  const { showVictory, setShowVictory, pipelineStatus } = useStore()
-  const [confetti, setConfetti] = useState<Array<{ id: number; color: string; left: string; delay: number }>>([])
+import { useEffect, useState, useCallback } from "react";
+
+interface ConfettiPiece {
+  id: number;
+  x: number;
+  delay: number;
+  color: string;
+}
+
+interface VictoryOverlayProps {
+  isVisible: boolean;
+  onClose?: () => void;
+}
+
+const CONFETTI_COLORS = [
+  "#22c55e",
+  "#4ade80",
+  "#86efac",
+  "#0ea5e9",
+  "#38bdf8",
+  "#d946ef",
+  "#f0abfc",
+  "#facc15",
+];
+
+export default function VictoryOverlay({ isVisible, onClose }: VictoryOverlayProps) {
+  const [confetti, setConfetti] = useState<ConfettiPiece[]>([]);
+  const [showText, setShowText] = useState(false);
+
+  const generateConfetti = useCallback(() => {
+    const pieces: ConfettiPiece[] = [];
+    for (let i = 0; i < 50; i++) {
+      pieces.push({
+        id: i,
+        x: Math.random() * 100,
+        delay: Math.random() * 2,
+        color: CONFETTI_COLORS[Math.floor(Math.random() * CONFETTI_COLORS.length)],
+      });
+    }
+    return pieces;
+  }, []);
 
   useEffect(() => {
-    if (showVictory) {
-      // Generate confetti
-      const colors = ['#6366f1', '#8b5cf6', '#a855f7', '#ec4899', '#10b981', '#f59e0b']
-      const newConfetti = Array.from({ length: 50 }, (_, i) => ({
-        id: i,
-        color: colors[Math.floor(Math.random() * colors.length)],
-        left: `${Math.random() * 100}%`,
-        delay: Math.random() * 2,
-      }))
-      setConfetti(newConfetti)
-
-      // Auto-dismiss after 10 seconds
-      const timer = setTimeout(() => {
-        setShowVictory(false)
-      }, 10000)
-
-      return () => clearTimeout(timer)
+    if (isVisible) {
+      setConfetti(generateConfetti());
+      const timer = setTimeout(() => setShowText(true), 300);
+      return () => clearTimeout(timer);
+    } else {
+      setShowText(false);
+      setConfetti([]);
     }
-  }, [showVictory, setShowVictory])
+  }, [isVisible, generateConfetti]);
+
+  if (!isVisible) return null;
 
   return (
-    <AnimatePresence>
-      {showVictory && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-lg"
-        >
-          {/* Confetti */}
-          {confetti.map((piece) => (
-            <motion.div
-              key={piece.id}
-              className="absolute top-0 w-3 h-3 rounded-sm"
-              style={{
-                left: piece.left,
-                backgroundColor: piece.color,
-              }}
-              initial={{ y: -20, rotate: 0, opacity: 1 }}
-              animate={{
-                y: '100vh',
-                rotate: 720,
-                opacity: 0,
-              }}
-              transition={{
-                duration: 3,
-                delay: piece.delay,
-                ease: 'easeOut',
-              }}
-            />
-          ))}
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-dark-950/90 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      {/* Confetti */}
+      <div className="absolute inset-0 overflow-hidden pointer-events-none">
+        {confetti.map((piece) => (
+          <div
+            key={piece.id}
+            className="absolute w-3 h-3 animate-confetti"
+            style={{
+              left: `${piece.x}%`,
+              top: "-20px",
+              backgroundColor: piece.color,
+              animationDelay: `${piece.delay}s`,
+              transform: `rotate(${Math.random() * 360}deg)`,
+            }}
+          />
+        ))}
+      </div>
 
-          {/* Victory Content */}
-          <motion.div
-            initial={{ scale: 0.5, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            transition={{ type: 'spring', duration: 0.5 }}
-            className="relative text-center"
-          >
-            {/* Close button */}
-            <button
-              onClick={() => setShowVictory(false)}
-              className="absolute -top-4 -right-4 p-2 rounded-full bg-dark-700 hover:bg-dark-600 transition-colors"
-            >
-              <X className="w-5 h-5" />
-            </button>
+      {/* Victory message */}
+      <div
+        className={`text-center transition-all duration-700 transform ${
+          showText ? "scale-100 opacity-100" : "scale-50 opacity-0"
+        }`}
+      >
+        <div className="relative">
+          {/* Glow effect */}
+          <div className="absolute inset-0 blur-3xl bg-success-500/30 rounded-full" />
 
-            {/* Trophy */}
-            <motion.div
-              animate={{
-                y: [0, -10, 0],
-                rotate: [0, 5, -5, 0],
-              }}
-              transition={{
-                duration: 2,
-                repeat: Infinity,
-                repeatType: 'reverse',
-              }}
-              className="mb-8"
-            >
-              <div className="relative inline-block">
-                <Trophy className="w-32 h-32 text-amber-400" />
-                <motion.div
-                  animate={{ scale: [1, 1.2, 1], opacity: [0.5, 1, 0.5] }}
-                  transition={{ duration: 1.5, repeat: Infinity }}
-                  className="absolute inset-0 flex items-center justify-center"
-                >
-                  <Sparkles className="w-16 h-16 text-amber-300" />
-                </motion.div>
-              </div>
-            </motion.div>
+          {/* Main text */}
+          <h1 className="relative text-8xl md:text-9xl font-black tracking-tight animate-victory-pulse">
+            <span className="victory-text">SUDO WON</span>
+          </h1>
 
-            {/* Text */}
-            <motion.h1
-              initial={{ y: 20, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              transition={{ delay: 0.3 }}
-              className="text-6xl font-bold mb-4"
-            >
-              <span className="gradient-text glow-text">SUDO WON!</span>
-            </motion.h1>
+          {/* Subtitle */}
+          <p className="mt-6 text-2xl text-dark-300 animate-fade-in">
+            Synthetic data generation complete!
+          </p>
 
-            <motion.p
-              initial={{ y: 20, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              transition={{ delay: 0.5 }}
-              className="text-xl text-gray-400 mb-8"
-            >
-              Synthetic data generation complete!
-            </motion.p>
+          {/* Stats */}
+          <div className="mt-8 flex justify-center gap-8 animate-slide-up">
+            <div className="text-center">
+              <div className="text-4xl font-bold text-primary-400">100%</div>
+              <div className="text-sm text-dark-400">Complete</div>
+            </div>
+            <div className="text-center">
+              <div className="text-4xl font-bold text-success-400">0</div>
+              <div className="text-sm text-dark-400">Errors</div>
+            </div>
+            <div className="text-center">
+              <div className="text-4xl font-bold text-accent-400">Secure</div>
+              <div className="text-sm text-dark-400">Privacy</div>
+            </div>
+          </div>
 
-            {/* Stats */}
-            {pipelineStatus && (
-              <motion.div
-                initial={{ y: 20, opacity: 0 }}
-                animate={{ y: 0, opacity: 1 }}
-                transition={{ delay: 0.7 }}
-                className="flex justify-center gap-8"
-              >
-                <div className="glass rounded-xl px-6 py-4">
-                  <div className="text-3xl font-bold text-accent-primary">
-                    {pipelineStatus.total_tables}
-                  </div>
-                  <div className="text-sm text-gray-500">Tables</div>
-                </div>
-                <div className="glass rounded-xl px-6 py-4">
-                  <div className="text-3xl font-bold text-accent-success">
-                    {pipelineStatus.total_rows_generated.toLocaleString()}
-                  </div>
-                  <div className="text-sm text-gray-500">Rows Generated</div>
-                </div>
-              </motion.div>
-            )}
-
-            {/* Action */}
-            <motion.button
-              initial={{ y: 20, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              transition={{ delay: 0.9 }}
-              onClick={() => setShowVictory(false)}
-              className="mt-8 px-8 py-3 bg-gradient-to-r from-accent-primary to-accent-secondary rounded-xl font-semibold hover:opacity-90 transition-opacity"
-            >
-              View Results
-            </motion.button>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
-  )
+          {/* Close hint */}
+          <p className="mt-12 text-dark-500 text-sm animate-pulse">
+            Click anywhere to continue
+          </p>
+        </div>
+      </div>
+    </div>
+  );
 }
