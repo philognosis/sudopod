@@ -5,7 +5,7 @@ Application configuration with security-first defaults
 import os
 from typing import Optional, List
 from pydantic import BaseModel
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from enum import Enum
 
 
@@ -30,6 +30,7 @@ class DataViewType(str, Enum):
 
 class Settings(BaseSettings):
     """Application settings with secure defaults"""
+    model_config = SettingsConfigDict(env_prefix="SUDOPOD_")
 
     # Application
     app_name: str = "Synthetix Foundry"
@@ -72,9 +73,9 @@ class Settings(BaseSettings):
     output_dir: str = "./outputs"
     temp_dir: str = "./temp"
 
-    class Config:
-        env_file = ".env"
-        case_sensitive = False
+    # class Config:
+    #     env_file = ".env"
+    #     case_sensitive = False
 
 
 class PrivacyConfig(BaseModel):
