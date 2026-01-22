@@ -11,6 +11,8 @@ import os
 
 from ..models.schemas import (
     DataSource,
+    DataSourceType,
+    ConnectionConfig,
     SyntheticProfile,
     PrivacyProfile,
     GenerationConfig,
@@ -46,17 +48,34 @@ class GenerationService:
         """
         logger.info(f"Starting Train and Seed for source: {request.source_id}")
 
-        # Get data source
-        source = data_source_service.get(request.source_id)
-        if not source:
+        # Get data source (returns dict from DB service)
+        source_dict = data_source_service.get(request.source_id)
+        if not source_dict:
             raise ValueError(f"Data source not found: {request.source_id}")
+
+        source_name = source_dict.get("name", "Unknown")
+
+        # Build a DataSource pydantic model for the pipeline
+        source = DataSource(
+            id=source_dict["id"],
+            name=source_name,
+            type=DataSourceType(source_dict["type"]),
+            connection=ConnectionConfig(
+                host=source_dict.get("connection", {}).get("host"),
+                port=source_dict.get("connection", {}).get("port"),
+                database=source_dict.get("connection", {}).get("database"),
+                username=source_dict.get("connection", {}).get("username"),
+                ssl_enabled=source_dict.get("connection", {}).get("ssl_enabled", False),
+            ),
+            tables=source_dict.get("tables", []),
+        )
 
         # Create or use provided profile
         if request.profile:
             profile = request.profile
         else:
             profile = SyntheticProfile(
-                name=f"Generated Profile for {source.name}",
+                name=f"Generated Profile for {source_name}",
                 description="Auto-generated profile",
                 privacy=PrivacyProfile(
                     epsilon=1.0,
@@ -72,7 +91,7 @@ class GenerationService:
                     preserve_hierarchies=True,
                     generate_edge_cases=True
                 ),
-                target_tables=request.tables,
+                target_tables=request.tables or source_dict.get("tables", []),
                 view_type=request.view_type
             )
 

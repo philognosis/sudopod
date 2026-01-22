@@ -48,11 +48,14 @@ class Settings(BaseSettings):
     api_key_header: str = "X-API-Key"
     cors_origins: List[str] = ["http://localhost:3000", "http://localhost:5173"]
 
-    # Database (metadata storage)
-    database_url: str = os.getenv("DATABASE_URL", "sqlite:///./sudopod.db")
+    # Database (metadata storage - PostgreSQL)
+    database_url: str = "postgresql://sudopod:sudopod_secret@localhost:5432/sudopod"
 
-    # Redis (job queue)
-    redis_url: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+    # Redis (job queue and caching)
+    redis_url: str = "redis://localhost:6379/0"
+
+    # Demo mode
+    demo_mode: bool = False
 
     # Privacy defaults
     default_epsilon: float = 1.0  # Differential privacy budget

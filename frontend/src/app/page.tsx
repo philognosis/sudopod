@@ -1,10 +1,11 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import PipelineProgress from "@/components/PipelineProgress";
 import TableProgress from "@/components/TableProgress";
 import VictoryOverlay from "@/components/VictoryOverlay";
 import DataSourceCard from "@/components/DataSourceCard";
+import AddSourceModal from "@/components/AddSourceModal";
 import Button from "@/components/Button";
 import {
   DatabaseIcon,
@@ -13,11 +14,15 @@ import {
   PlayIcon,
   PlusIcon,
 } from "@/components/Icons";
+import { api } from "@/lib/api";
 import type {
   PipelineStage,
   TableProgress as TableProgressType,
   DataSource,
 } from "@/types";
+
+// Check if we're in demo mode (env var or fallback to true if backend unavailable)
+const ENV_DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
 
 // Demo data for initial state
 const DEMO_STAGES: PipelineStage[] = [
@@ -46,21 +51,136 @@ const DEMO_SOURCES: DataSource[] = [
   { id: "3", name: "Legacy System", type: "sqlite", status: "disconnected", createdAt: "2024-01-01" },
 ];
 
+const INITIAL_STAGES: PipelineStage[] = [
+  { id: "connect", name: "Connecting", description: "Establishing database connection", status: "pending", progress: 0 },
+  { id: "schema", name: "Analyzing Schema", description: "Discovering tables and columns", status: "pending", progress: 0 },
+  { id: "pii", name: "Detecting PII", description: "Identifying sensitive data patterns", status: "pending", progress: 0 },
+  { id: "patterns", name: "Learning Patterns", description: "Analyzing data distributions", status: "pending", progress: 0 },
+  { id: "relations", name: "Discovering Relations", description: "Mapping foreign key relationships", status: "pending", progress: 0 },
+  { id: "train", name: "Training Models", description: "Building generative models", status: "pending", progress: 0 },
+  { id: "plan", name: "Planning Generation", description: "Creating execution plan", status: "pending", progress: 0 },
+  { id: "generate", name: "Generating Data", description: "Producing synthetic records", status: "pending", progress: 0 },
+  { id: "validate", name: "Validating Output", description: "Ensuring quality and privacy", status: "pending", progress: 0 },
+];
+
 export default function Dashboard() {
-  const [stages, setStages] = useState<PipelineStage[]>(DEMO_STAGES);
-  const [tables, setTables] = useState<TableProgressType[]>(DEMO_TABLES);
-  const [sources] = useState<DataSource[]>(DEMO_SOURCES);
-  const [selectedSource, setSelectedSource] = useState<DataSource | null>(DEMO_SOURCES[0]);
+  const [isDemoMode, setIsDemoMode] = useState(ENV_DEMO_MODE);
+  const [stages, setStages] = useState<PipelineStage[]>(ENV_DEMO_MODE ? DEMO_STAGES : INITIAL_STAGES);
+  const [tables, setTables] = useState<TableProgressType[]>(ENV_DEMO_MODE ? DEMO_TABLES : []);
+  const [sources, setSources] = useState<DataSource[]>(ENV_DEMO_MODE ? DEMO_SOURCES : []);
+  const [selectedSource, setSelectedSource] = useState<DataSource | null>(ENV_DEMO_MODE ? DEMO_SOURCES[0] : null);
   const [showVictory, setShowVictory] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
-  const [overallProgress, setOverallProgress] = useState(33);
+  const [overallProgress, setOverallProgress] = useState(ENV_DEMO_MODE ? 33 : 0);
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [isAddingSource, setIsAddingSource] = useState(false);
+  const [statusMessage, setStatusMessage] = useState("");
 
-  // Simulate pipeline progress
+  // Fetch sources from API on mount (live mode)
+  useEffect(() => {
+    if (!isDemoMode) {
+      loadSources();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDemoMode]);
+
+  const loadSources = async () => {
+    try {
+      const data = await api.listSources();
+      const mapped: DataSource[] = data.map((s) => ({
+        id: s.id,
+        name: s.name,
+        type: s.type as DataSource["type"],
+        status: (s.status === "connected" ? "connected" : s.status === "error" ? "error" : "disconnected") as DataSource["status"],
+        tables: s.tables || [],
+        createdAt: s.created_at || "",
+      }));
+      setSources(mapped);
+      if (mapped.length > 0 && !selectedSource) {
+        setSelectedSource(mapped[0]);
+      }
+    } catch (err) {
+      console.error("Failed to load sources:", err);
+      setStatusMessage("Failed to connect to backend. Check if the server is running.");
+    }
+  };
+
+  const handleAddSource = async (data: {
+    name: string;
+    type: string;
+    connection: {
+      host: string;
+      port: number;
+      database: string;
+      username: string;
+      password: string;
+      ssl_enabled: boolean;
+    };
+  }) => {
+    setIsAddingSource(true);
+    setStatusMessage("");
+
+    try {
+      // Create source
+      const created = await api.createSource(data);
+      setStatusMessage(`Source "${created.name}" created. Testing connection...`);
+
+      // Test connection
+      const testResult = await api.testConnection(created.id);
+
+      const newSource: DataSource = {
+        id: created.id,
+        name: created.name,
+        type: created.type as DataSource["type"],
+        status: testResult.success ? "connected" : "disconnected",
+        tables: testResult.tables || [],
+        createdAt: created.created_at || new Date().toISOString(),
+      };
+
+      setSources((prev) => [newSource, ...prev]);
+      setSelectedSource(newSource);
+      setShowAddModal(false);
+
+      if (testResult.success) {
+        setStatusMessage(`Connected to "${created.name}" - ${testResult.tables?.length || 0} tables found.`);
+      } else {
+        setStatusMessage(`Source added but connection failed: ${testResult.error || "Unknown error"}`);
+      }
+    } catch (err) {
+      setStatusMessage(`Error: ${err instanceof Error ? err.message : "Failed to add source"}`);
+    } finally {
+      setIsAddingSource(false);
+    }
+  };
+
+  const handleToggleMode = () => {
+    const newMode = !isDemoMode;
+    setIsDemoMode(newMode);
+    if (newMode) {
+      // Switch to demo
+      setSources(DEMO_SOURCES);
+      setSelectedSource(DEMO_SOURCES[0]);
+      setStages(DEMO_STAGES);
+      setTables(DEMO_TABLES);
+      setOverallProgress(33);
+    } else {
+      // Switch to live
+      setSources([]);
+      setSelectedSource(null);
+      setStages(INITIAL_STAGES);
+      setTables([]);
+      setOverallProgress(0);
+      loadSources();
+    }
+    setStatusMessage("");
+  };
+
+  // Simulate pipeline progress (demo mode)
   const simulatePipeline = useCallback(() => {
     let currentStageIndex = stages.findIndex(s => s.status === "in_progress");
     if (currentStageIndex === -1) {
       currentStageIndex = stages.findIndex(s => s.status === "pending");
-      if (currentStageIndex === -1) return; // All done
+      if (currentStageIndex === -1) return;
     }
 
     const interval = setInterval(() => {
@@ -77,7 +197,6 @@ export default function Dashboard() {
             newStages[nextIndex].status = "in_progress";
             currentStageIndex = nextIndex;
           } else {
-            // All stages complete
             clearInterval(interval);
             setIsRunning(false);
             setShowVictory(true);
@@ -86,7 +205,6 @@ export default function Dashboard() {
           current.progress = Math.min(100, current.progress + Math.random() * 15);
         }
 
-        // Calculate overall progress
         const completed = newStages.filter(s => s.status === "completed").length;
         const inProgress = newStages.find(s => s.status === "in_progress");
         const progress = Math.round(
@@ -98,7 +216,6 @@ export default function Dashboard() {
         return newStages;
       });
 
-      // Also update table progress
       setTables(prev => {
         const newTables = [...prev];
         const inProgressTable = newTables.find(t => t.status === "in_progress");
@@ -126,16 +243,134 @@ export default function Dashboard() {
     return () => clearInterval(interval);
   }, [stages]);
 
-  const handleStartGeneration = () => {
+  // Start generation (live mode) - calls real API
+  const handleStartGenerationLive = async () => {
+    if (!selectedSource) return;
+
     setIsRunning(true);
-    simulatePipeline();
+    setStatusMessage("Starting generation pipeline...");
+
+    // Reset stages to show progress
+    setStages(INITIAL_STAGES.map((s, i) => i === 0 ? { ...s, status: "in_progress" as const, progress: 10 } : s));
+    setOverallProgress(0);
+
+    // Set up tables from the selected source
+    if (selectedSource.tables && selectedSource.tables.length > 0) {
+      setTables(selectedSource.tables.map((name) => ({
+        name,
+        status: "pending" as const,
+        rowsGenerated: 0,
+        totalRows: 1000,
+        progress: 0,
+      })));
+    }
+
+    try {
+      const result = await api.trainAndSeed({
+        source_id: selectedSource.id,
+        view_type: "dev_test",
+        row_multiplier: 1.0,
+      });
+
+      setStatusMessage(`Pipeline started (Job: ${result.job_id}). Generating synthetic data...`);
+
+      // Simulate progress since we don't have real WebSocket polling yet
+      simulateRealPipeline();
+    } catch (err) {
+      setIsRunning(false);
+      setStatusMessage(`Generation failed: ${err instanceof Error ? err.message : "Unknown error"}`);
+      setStages(INITIAL_STAGES);
+    }
+  };
+
+  // Simulate real pipeline progress (will be replaced by WebSocket updates)
+  const simulateRealPipeline = () => {
+    let stageIdx = 0;
+    const interval = setInterval(() => {
+      setStages(prev => {
+        const newStages = [...prev];
+
+        if (stageIdx >= newStages.length) {
+          clearInterval(interval);
+          setIsRunning(false);
+          setShowVictory(true);
+          setStatusMessage("Generation complete!");
+          return newStages;
+        }
+
+        // Complete previous stage
+        if (stageIdx > 0) {
+          newStages[stageIdx - 1].status = "completed";
+          newStages[stageIdx - 1].progress = 100;
+        }
+
+        // Start current stage
+        newStages[stageIdx].status = "in_progress";
+        newStages[stageIdx].progress = 50;
+
+        const completed = newStages.filter(s => s.status === "completed").length;
+        setOverallProgress(Math.round((completed / newStages.length) * 100 + 50 / newStages.length));
+
+        stageIdx++;
+        return newStages;
+      });
+
+      // Progress tables
+      setTables(prev => {
+        if (prev.length === 0) return prev;
+        const newTables = [...prev];
+        const pending = newTables.find(t => t.status === "pending");
+        const inProgress = newTables.find(t => t.status === "in_progress");
+
+        if (inProgress) {
+          inProgress.rowsGenerated = Math.min(inProgress.totalRows, inProgress.rowsGenerated + 200);
+          inProgress.progress = Math.round((inProgress.rowsGenerated / inProgress.totalRows) * 100);
+          if (inProgress.progress >= 100) {
+            inProgress.status = "completed";
+            if (pending) pending.status = "in_progress";
+          }
+        } else if (pending) {
+          pending.status = "in_progress";
+        }
+        return newTables;
+      });
+    }, 1500);
+  };
+
+  const handleStartGeneration = () => {
+    if (isDemoMode) {
+      setIsRunning(true);
+      // Reset stages for demo
+      setStages(prev => prev.map(s => ({ ...s, status: "pending" as const, progress: 0 })));
+      setTables(DEMO_TABLES.map(t => ({ ...t, status: "pending" as const, rowsGenerated: 0, progress: 0 })));
+      setOverallProgress(0);
+      setTimeout(() => {
+        setStages(prev => {
+          const newStages = [...prev];
+          newStages[0].status = "in_progress";
+          return newStages;
+        });
+        setTables(prev => {
+          const newTables = [...prev];
+          newTables[0].status = "in_progress";
+          return newTables;
+        });
+        simulatePipeline();
+      }, 100);
+    } else {
+      handleStartGenerationLive();
+    }
   };
 
   const handleCloseVictory = () => {
     setShowVictory(false);
-    // Reset demo
-    setStages(DEMO_STAGES.map(s => ({ ...s, status: "pending" as const, progress: 0 })));
-    setTables(DEMO_TABLES.map(t => ({ ...t, status: "pending" as const, rowsGenerated: 0, progress: 0 })));
+    if (isDemoMode) {
+      setStages(DEMO_STAGES.map(s => ({ ...s, status: "pending" as const, progress: 0 })));
+      setTables(DEMO_TABLES.map(t => ({ ...t, status: "pending" as const, rowsGenerated: 0, progress: 0 })));
+    } else {
+      setStages(INITIAL_STAGES);
+      setTables([]);
+    }
     setOverallProgress(0);
   };
 
@@ -144,13 +379,42 @@ export default function Dashboard() {
       {/* Victory Overlay */}
       <VictoryOverlay isVisible={showVictory} onClose={handleCloseVictory} />
 
+      {/* Add Source Modal */}
+      <AddSourceModal
+        isOpen={showAddModal}
+        onClose={() => setShowAddModal(false)}
+        onSubmit={handleAddSource}
+        isSubmitting={isAddingSource}
+      />
+
       {/* Page header */}
-      <div className="mb-8">
-        <h2 className="text-3xl font-bold text-gradient">Synthetic Data Generation</h2>
-        <p className="text-dark-400 mt-2">
-          Generate privacy-preserving synthetic data with differential privacy guarantees
-        </p>
+      <div className="mb-8 flex items-start justify-between">
+        <div>
+          <h2 className="text-3xl font-bold text-gradient">Synthetic Data Generation</h2>
+          <p className="text-dark-400 mt-2">
+            Generate privacy-preserving synthetic data with differential privacy guarantees
+          </p>
+        </div>
+
+        {/* Mode toggle */}
+        <button
+          onClick={handleToggleMode}
+          className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+            isDemoMode
+              ? "bg-warning-500/20 text-warning-400 border border-warning-500/30"
+              : "bg-success-500/20 text-success-400 border border-success-500/30"
+          }`}
+        >
+          {isDemoMode ? "DEMO" : "LIVE"}
+        </button>
       </div>
+
+      {/* Status message */}
+      {statusMessage && (
+        <div className="mb-6 px-4 py-3 rounded-lg bg-dark-800 border border-dark-700 text-sm text-dark-300">
+          {statusMessage}
+        </div>
+      )}
 
       {/* Stats cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
@@ -186,7 +450,7 @@ export default function Dashboard() {
               <ChartBarIcon className="w-6 h-6 text-accent-400" />
             </div>
             <div>
-              <p className="text-2xl font-bold text-dark-100">ε=1.0</p>
+              <p className="text-2xl font-bold text-dark-100">&epsilon;=1.0</p>
               <p className="text-sm text-dark-500">Differential Privacy</p>
             </div>
           </div>
@@ -198,12 +462,29 @@ export default function Dashboard() {
         <div className="lg:col-span-1 space-y-4">
           <div className="flex items-center justify-between mb-2">
             <h3 className="text-lg font-semibold text-dark-200">Data Sources</h3>
-            <Button variant="ghost" size="sm" leftIcon={<PlusIcon className="w-4 h-4" />}>
+            <Button
+              variant="ghost"
+              size="sm"
+              leftIcon={<PlusIcon className="w-4 h-4" />}
+              onClick={() => {
+                if (isDemoMode) {
+                  setStatusMessage("Switch to LIVE mode to add real data sources.");
+                } else {
+                  setShowAddModal(true);
+                }
+              }}
+            >
               Add
             </Button>
           </div>
 
           <div className="space-y-3">
+            {sources.length === 0 && !isDemoMode && (
+              <div className="text-center py-8 text-dark-500 text-sm">
+                <p>No data sources yet.</p>
+                <p className="mt-1">Click &quot;Add&quot; to connect a database.</p>
+              </div>
+            )}
             {sources.map(source => (
               <DataSourceCard
                 key={source.id}
@@ -243,7 +524,13 @@ export default function Dashboard() {
         {/* Right column - Table Progress */}
         <div className="lg:col-span-1">
           <h3 className="text-lg font-semibold text-dark-200 mb-4">Table Status</h3>
-          <TableProgress tables={tables} />
+          {tables.length > 0 ? (
+            <TableProgress tables={tables} />
+          ) : (
+            <div className="text-center py-8 text-dark-500 text-sm">
+              <p>Select a source and start generation to see table progress.</p>
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -52,16 +52,22 @@ class Settings(BaseSettings):
         description="Allowed CORS origins"
     )
 
-    # Database
+    # Database (metadata storage - PostgreSQL)
     database_url: str = Field(
-        default="sqlite:///./data/sudopod.db",
-        description="Database connection URL"
+        default="postgresql://sudopod:sudopod_secret@localhost:5432/sudopod",
+        description="Database connection URL for metadata storage"
     )
 
-    # Redis
+    # Redis (job queue and caching)
     redis_url: str = Field(
         default="redis://localhost:6379/0",
         description="Redis connection URL"
+    )
+
+    # Demo mode
+    demo_mode: bool = Field(
+        default=False,
+        description="Enable demo mode with mock data (no real DB connections)"
     )
 
     # Privacy defaults

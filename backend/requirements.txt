@@ -34,6 +34,9 @@ pillow>=10.2.0
 # Security & Privacy
 cryptography>=42.0.0
 
+# Redis
+redis>=5.0.0
+
 # Async & Background Tasks
 asyncio>=3.4.3
 

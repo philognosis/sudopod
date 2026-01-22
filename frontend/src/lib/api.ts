@@ -22,24 +22,86 @@ async function handleResponse<T>(response: Response): Promise<T> {
   return response.json();
 }
 
+export interface CreateSourcePayload {
+  name: string;
+  type: string;
+  connection: {
+    host?: string;
+    port?: number;
+    database?: string;
+    username?: string;
+    password?: string;
+    ssl_enabled?: boolean;
+    connection_string?: string;
+  };
+}
+
+export interface TrainAndSeedPayload {
+  source_id: string;
+  tables?: string[];
+  row_multiplier?: number;
+  view_type?: string;
+}
+
+export interface SourceResponse {
+  id: string;
+  name: string;
+  type: string;
+  status: string;
+  connection?: {
+    host?: string;
+    port?: number;
+    database?: string;
+    username?: string;
+    ssl_enabled?: boolean;
+  };
+  tables?: string[];
+  created_at?: string;
+  updated_at?: string;
+  last_connected_at?: string;
+}
+
+export interface TestConnectionResponse {
+  success: boolean;
+  message?: string;
+  error?: string;
+  tables?: string[];
+}
+
+export interface TrainAndSeedResponse {
+  job_id: string;
+  status: string;
+  message: string;
+}
+
+export interface HealthResponse {
+  status: string;
+  version: string;
+  timestamp: string;
+  demo_mode: boolean;
+  database?: string;
+  redis?: string;
+}
+
 export const api = {
   // Health check
-  async health(): Promise<{ status: string; version: string }> {
-    const response = await fetch(`${API_BASE_URL}/health`);
+  async health(): Promise<HealthResponse> {
+    const response = await fetch(`${API_BASE_URL}/api/v1/health`);
     return handleResponse(response);
   },
 
   // Data Sources
-  async listSources(): Promise<import("@/types").DataSource[]> {
+  async listSources(): Promise<SourceResponse[]> {
     const response = await fetch(`${API_BASE_URL}/api/v1/sources`);
     return handleResponse(response);
   },
 
-  async createSource(data: {
-    name: string;
-    type: string;
-    connection: Record<string, string>;
-  }): Promise<import("@/types").DataSource> {
+  async getSource(sourceId: string): Promise<SourceResponse> {
+    const response = await fetch(`${API_BASE_URL}/api/v1/sources/${sourceId}`);
+    return handleResponse(response);
+  },
+
+  async createSource(data: CreateSourcePayload): Promise<SourceResponse> {
     const response = await fetch(`${API_BASE_URL}/api/v1/sources`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -48,51 +110,60 @@ export const api = {
     return handleResponse(response);
   },
 
-  async testConnection(sourceId: string): Promise<{ success: boolean; message: string }> {
+  async deleteSource(sourceId: string): Promise<{ message: string }> {
+    const response = await fetch(`${API_BASE_URL}/api/v1/sources/${sourceId}`, {
+      method: "DELETE",
+    });
+    return handleResponse(response);
+  },
+
+  async testConnection(sourceId: string): Promise<TestConnectionResponse> {
     const response = await fetch(`${API_BASE_URL}/api/v1/sources/${sourceId}/test`, {
       method: "POST",
     });
     return handleResponse(response);
   },
 
+  async getTables(sourceId: string): Promise<{ tables: string[] }> {
+    const response = await fetch(`${API_BASE_URL}/api/v1/sources/${sourceId}/tables`);
+    return handleResponse(response);
+  },
+
+  // Generation
+  async trainAndSeed(data: TrainAndSeedPayload): Promise<TrainAndSeedResponse> {
+    const response = await fetch(`${API_BASE_URL}/api/v1/generate/train-and-seed`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    });
+    return handleResponse(response);
+  },
+
   // Jobs
-  async listJobs(): Promise<import("@/types").PipelineJob[]> {
+  async listJobs(): Promise<unknown[]> {
     const response = await fetch(`${API_BASE_URL}/api/v1/jobs`);
     return handleResponse(response);
   },
 
-  async getJob(jobId: string): Promise<import("@/types").PipelineJob> {
-    const response = await fetch(`${API_BASE_URL}/api/v1/jobs/${jobId}`);
+  async getJobStatus(jobId: string): Promise<unknown> {
+    const response = await fetch(`${API_BASE_URL}/api/v1/jobs/${jobId}/status`);
     return handleResponse(response);
   },
 
-  async cancelJob(jobId: string): Promise<{ success: boolean }> {
+  async cancelJob(jobId: string): Promise<{ message: string }> {
     const response = await fetch(`${API_BASE_URL}/api/v1/jobs/${jobId}/cancel`, {
       method: "POST",
     });
     return handleResponse(response);
   },
-
-  // Generation
-  async startGeneration(
-    config: import("@/types").GenerationConfig
-  ): Promise<{ jobId: string }> {
-    const response = await fetch(`${API_BASE_URL}/api/v1/generate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(config),
-    });
-    return handleResponse(response);
-  },
 };
 
-// WebSocket connection for real-time updates
-export function createWebSocket(
-  jobId: string,
-  onMessage: (msg: import("@/types").WebSocketMessage) => void,
+// WebSocket connection for real-time pipeline status updates
+export function createStatusWebSocket(
+  onMessage: (msg: Record<string, unknown>) => void,
   onError?: (error: Event) => void
 ): WebSocket {
-  const wsUrl = (process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000") + `/ws/jobs/${jobId}`;
+  const wsUrl = (process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000") + "/api/v1/ws/status";
   const ws = new WebSocket(wsUrl);
 
   ws.onmessage = (event) => {

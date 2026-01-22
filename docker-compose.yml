@@ -9,18 +9,23 @@ services:
     ports:
       - "8000:8000"
     environment:
-      - DATABASE_URL=sqlite:///./data/sudopod.db
-      - REDIS_URL=redis://redis:6379/0
-      - SECRET_KEY=${SECRET_KEY:-change-me-in-production}
-      - ENVIRONMENT=development
-      - DEBUG=true
+      - SUDOPOD_DATABASE_URL=postgresql://sudopod:sudopod_secret@postgres:5432/sudopod
+      - SUDOPOD_REDIS_URL=redis://redis:6379/0
+      - SUDOPOD_SECRET_KEY=${SECRET_KEY:-change-me-in-production-use-secure-random-string}
+      - SUDOPOD_ENVIRONMENT=development
+      - SUDOPOD_DEBUG=true
+      - SUDOPOD_DEMO_MODE=${SUDOPOD_DEMO_MODE:-false}
+      - SUDOPOD_CORS_ORIGINS=http://localhost:3000,http://frontend:3000
     volumes:
       - ./backend:/app
-      - ./data:/app/data
-      - ./uploads:/app/uploads
-      - ./outputs:/app/outputs
+      - sudopod-data:/app/data
+      - sudopod-uploads:/app/uploads
+      - sudopod-outputs:/app/outputs
     depends_on:
-      - redis
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     networks:
       - sudopod-network
     restart: unless-stopped
@@ -31,31 +36,22 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
       args:
-        - NEXT_PUBLIC_API_URL=http://backend:8000
-        - NEXT_PUBLIC_WS_URL=ws://backend:8000
+        - NEXT_PUBLIC_API_URL=http://localhost:8000
+        - NEXT_PUBLIC_WS_URL=ws://localhost:8000
+        - NEXT_PUBLIC_DEMO_MODE=${SUDOPOD_DEMO_MODE:-false}
     ports:
       - "3000:3000"
     environment:
-      - NEXT_PUBLIC_API_URL=http://backend:8000
-      - NEXT_PUBLIC_WS_URL=ws://backend:8000
+      - NEXT_PUBLIC_API_URL=http://localhost:8000
+      - NEXT_PUBLIC_WS_URL=ws://localhost:8000
+      - NEXT_PUBLIC_DEMO_MODE=${SUDOPOD_DEMO_MODE:-false}
     depends_on:
       - backend
     networks:
       - sudopod-network
     restart: unless-stopped
 
-  # Redis for job queue
-  redis:
-    image: redis:7-alpine
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis-data:/data
-    networks:
-      - sudopod-network
-    restart: unless-stopped
-
-  # Optional: PostgreSQL for metadata storage
+  # PostgreSQL for metadata storage
   postgres:
     image: postgres:15-alpine
     ports:
@@ -69,13 +65,36 @@ services:
     networks:
       - sudopod-network
     restart: unless-stopped
-    profiles:
-      - full
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sudopod"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Redis for job queue and caching
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes
+    volumes:
+      - redis-data:/data
+    networks:
+      - sudopod-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
 
 networks:
   sudopod-network:
     driver: bridge
 
 volumes:
-  redis-data:
   postgres-data:
+  redis-data:
+  sudopod-data:
+  sudopod-uploads:
+  sudopod-outputs:

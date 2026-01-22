@@ -41,6 +41,31 @@ async def lifespan(app: FastAPI):
 
     logger.info(f"Environment: {settings.environment.value}")
     logger.info(f"Debug mode: {settings.debug}")
+    logger.info(f"Demo mode: {settings.demo_mode}")
+
+    # Initialize database (create tables if they don't exist)
+    if not settings.demo_mode:
+        try:
+            from app.core.database import init_db, check_db_connection
+            if check_db_connection():
+                init_db()
+                logger.info("Database initialized successfully")
+            else:
+                logger.warning("Database not reachable - will retry on first request")
+        except Exception as e:
+            logger.warning(f"Database initialization deferred: {e}")
+
+        # Check Redis connection
+        try:
+            from app.core.redis import check_redis_connection
+            if check_redis_connection():
+                logger.info("Redis connected successfully")
+            else:
+                logger.warning("Redis not reachable - job queue may not function")
+        except Exception as e:
+            logger.warning(f"Redis connection check failed: {e}")
+    else:
+        logger.info("Running in DEMO MODE - no database connections")
 
     yield
 
