@@ -34,35 +34,37 @@ sudopod/
 ├── backend/                    # FastAPI Python backend
 │   ├── app/
 │   │   ├── api/               # REST API endpoints
-│   │   ├── core/              # Configuration & settings
+│   │   ├── core/              # Configuration, database, Redis
 │   │   ├── connectors/        # Data source connectors
 │   │   ├── analyzers/         # Schema, pattern, PII analysis
+│   │   ├── db/                # SQLAlchemy ORM models
 │   │   ├── generators/        # Synthetic data generation
 │   │   ├── models/            # Pydantic schemas
 │   │   └── services/          # Business logic & pipeline
 │   ├── tests/                 # Unit & integration tests
 │   │   ├── unit/             # Unit tests
 │   │   └── integration/      # Integration tests
-│   ├── pyproject.toml         # uv package configuration
+│   ├── requirements.txt       # Python dependencies
 │   └── main.py                # Application entry point
 ├── frontend/                   # Next.js 14 TypeScript frontend
 │   ├── src/
 │   │   ├── app/              # Next.js App Router pages
-│   │   ├── components/       # React components
+│   │   ├── components/       # React components (incl. AddSourceModal)
 │   │   ├── lib/              # API client & utilities
 │   │   └── types/            # TypeScript types
 │   ├── e2e/                   # Playwright E2E tests
 │   ├── next.config.mjs        # Next.js configuration
 │   ├── tailwind.config.ts     # Tailwind CSS configuration
 │   └── package.json           # pnpm dependencies
-└── docker-compose.yml         # Container orchestration
+└── docker-compose.yml         # Container orchestration (Backend, Frontend, PostgreSQL, Redis)
 ```
 
 ## Tech Stack
 
 ### Backend
 - **Framework**: FastAPI
-- **Package Manager**: uv with pyproject.toml
+- **Database (metadata)**: PostgreSQL 15 (via SQLAlchemy ORM)
+- **Job Queue / Cache**: Redis 7
 - **Testing**: pytest with pytest-asyncio
 - **Environment**: Settings with `SUDOPOD_` prefix
 
@@ -77,36 +79,53 @@ sudopod/
 
 ### Using Docker (Recommended)
 
+This starts the full stack: PostgreSQL, Redis, Backend (FastAPI), and Frontend (Next.js).
+
 ```bash
 # Clone the repository
 git clone https://github.com/your-org/sudopod.git
 cd sudopod
 
-# Start all services
+# Start all services (Postgres, Redis, Backend, Frontend)
 docker-compose up -d
 
 # Access the application
-open http://localhost:3000
+open http://localhost:3000    # Frontend UI
+open http://localhost:8000/docs  # Backend API docs (Swagger)
 ```
 
+Services started:
+| Service | Port | Description |
+|---------|------|-------------|
+| Frontend | 3000 | Next.js dashboard |
+| Backend | 8000 | FastAPI server |
+| PostgreSQL | 5432 | Metadata storage |
+| Redis | 6379 | Job queue & cache |
+
 ### Manual Setup
+
+#### Prerequisites
+
+Start PostgreSQL and Redis (required for live mode):
+
+```bash
+# Start just the infrastructure services
+docker-compose up -d postgres redis
+```
 
 #### Backend
 
 ```bash
 cd backend
 
-# Install uv if not already installed
-curl -LsSf https://astral.sh/uv/install.sh | sh
-
 # Create virtual environment and install dependencies
-uv sync
+pip install -r requirements.txt
 
 # Create .env file from example
 cp .env.example .env
 
 # Run the server
-uv run python main.py
+python main.py
 ```
 
 #### Frontend
@@ -122,9 +141,6 @@ pnpm dev
 
 # Build for production
 pnpm build
-
-# Run E2E tests
-pnpm test:e2e
 ```
 
 ## Environment Configuration
@@ -138,40 +154,76 @@ cp backend/.env.example backend/.env
 
 Key variables:
 ```bash
+# Core
 SUDOPOD_ENVIRONMENT=development
 SUDOPOD_DEBUG=true
 SUDOPOD_SECRET_KEY=your-secret-key-here
-SUDOPOD_DATABASE_URL=sqlite:///./sudopod.db
+
+# Infrastructure
+SUDOPOD_DATABASE_URL=postgresql://sudopod:sudopod_secret@localhost:5432/sudopod
+SUDOPOD_REDIS_URL=redis://localhost:6379/0
+
+# Mode (false = live with real DB connections, true = demo with mock data)
+SUDOPOD_DEMO_MODE=false
 
 # Privacy defaults
 SUDOPOD_DEFAULT_EPSILON=1.0
 SUDOPOD_DEFAULT_DELTA=1e-5
-SUDOPOD_K_ANONYMITY=5
-SUDOPOD_L_DIVERSITY=3
+SUDOPOD_K_ANONYMITY_THRESHOLD=5
 ```
+
+Frontend environment variables (set in `docker-compose.yml` or `.env.local`):
+```bash
+NEXT_PUBLIC_API_URL=http://localhost:8000
+NEXT_PUBLIC_WS_URL=ws://localhost:8000
+NEXT_PUBLIC_DEMO_MODE=false
+```
+
+### Demo vs Live Mode
+
+The application supports two modes:
+
+- **Live Mode** (`SUDOPOD_DEMO_MODE=false`): Connects to real PostgreSQL for metadata storage, uses Redis for job queuing, and allows adding real database sources for synthetic data generation.
+- **Demo Mode** (`SUDOPOD_DEMO_MODE=true`): Uses mock data and simulated pipeline progress. No database connections required. Good for exploring the UI.
+
+You can toggle between modes using the **DEMO/LIVE** badge in the top-right corner of the dashboard.
 
 ## Usage
 
 ### 1. Add a Data Source
 
-Navigate to **Data Sources** and click **Add Source**. Configure your database connection or select a file.
+Ensure you're in **LIVE** mode (click the mode badge if it shows "DEMO").
 
-Supported sources:
-- **Databases**: PostgreSQL, MySQL, SQLite, SQL Server, Oracle, MongoDB
-- **Files**: CSV, JSON, Parquet, Excel
-- **Unstructured**: PDF, DOCX, PPTX, audio, video
+Click the **Add** button next to "Data Sources" to open the Add Source modal:
 
-### 2. Configure Generation
+1. Enter a **Source Name** (e.g., "Production HR Database")
+2. Select the **Database Type** (PostgreSQL, MySQL, or SQLite)
+3. Fill in connection details:
+   - **Host**: Database server hostname (e.g., `localhost`)
+   - **Port**: Database port (default: 5432 for PostgreSQL)
+   - **Database**: Database name
+   - **Username / Password**: Credentials
+   - **SSL**: Enable if required
+4. Click **Add Source**
+
+The system will automatically:
+- Save the source configuration to the metadata database
+- Test the connection
+- Discover available tables
+- Display the source card with table count
+
+### 2. Generate Synthetic Data
 
 On the **Dashboard**:
-1. Select your data source
-2. Choose specific tables (or all)
-3. Set the row multiplier (1x, 2x, etc.)
-4. Select privacy view type:
-   - **Dev/Test**: Banded values, maximum safety
-   - **Analytics**: DP-protected, statistically valid
+1. Select your connected data source from the left panel
+2. Click **Start Generation**
 
-### 3. Train and Seed
+The backend will call the "Train and Seed" pipeline which automatically:
+- Connects and discovers all tables, columns, keys, relationships, and enums
+- Reads and understands the data patterns
+- Generates synthetic data for all tables
+
+### 3. Train and Seed Pipeline
 
 Click the **Start Generation** button and watch the magic happen!
 
@@ -263,6 +315,16 @@ pnpm test:e2e:ui
 
 ## API Reference
 
+### Health
+
+```bash
+# Health check (includes DB and Redis status in live mode)
+GET /api/v1/health
+
+# System info
+GET /api/v1/info
+```
+
 ### Data Sources
 
 ```bash
@@ -283,47 +345,58 @@ POST /api/v1/sources
   }
 }
 
-# Test connection
+# Test connection (also discovers tables)
 POST /api/v1/sources/{id}/test
+
+# Get tables for a source
+GET /api/v1/sources/{id}/tables
+
+# Delete source
+DELETE /api/v1/sources/{id}
 ```
 
 ### Generation
 
 ```bash
-# Start generation
-POST /api/v1/generate
+# Train and Seed - the main entry point
+POST /api/v1/generate/train-and-seed
 {
   "source_id": "uuid",
-  "tables": ["employees", "departments"],
-  "row_count": 1000,
-  "view_type": "dev_test"
+  "tables": [],           # Empty = all tables
+  "row_multiplier": 1.0,
+  "view_type": "dev_test" # or "analytics"
 }
 
+# List jobs
+GET /api/v1/jobs
+
 # Get job status
-GET /api/v1/jobs/{job_id}
+GET /api/v1/jobs/{job_id}/status
 
 # Cancel job
 POST /api/v1/jobs/{job_id}/cancel
+
+# Get generated data
+GET /api/v1/jobs/{job_id}/data?table=employees&limit=100
 ```
 
 ### WebSocket
 
-Connect to `/ws/jobs/{job_id}` for real-time pipeline updates:
+Connect to `/api/v1/ws/status` for real-time pipeline updates:
 
 ```javascript
-const ws = new WebSocket('ws://localhost:8000/ws/jobs/{job_id}')
+const ws = new WebSocket('ws://localhost:8000/api/v1/ws/status')
 
 ws.onmessage = (event) => {
-  const { type, payload } = JSON.parse(event.data)
-
-  switch (type) {
-    case 'stage_update':
-    case 'progress_update':
-    case 'job_complete':
-    case 'error':
-      // Handle updates
-  }
+  const { event: eventType, data, timestamp } = JSON.parse(event.data)
+  // eventType: stage_started, stage_completed, progress_update, etc.
 }
+
+// Subscribe to a specific job
+ws.send('subscribe:job-id-here')
+
+// Ping/pong keepalive
+ws.send('ping')
 ```
 
 ## Extending Sudopod
