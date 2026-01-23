@@ -283,6 +283,9 @@ class PipelineStatus(BaseModel):
     started_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
     total_tables: int = 0
+    tables_with_data: int = 0
+    tables_skipped: int = 0
+    skipped_table_names: List[str] = Field(default_factory=list)
     tables_completed: int = 0
     total_rows_generated: int = 0
     error_message: Optional[str] = None

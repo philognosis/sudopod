@@ -15,6 +15,7 @@ import {
   PlusIcon,
 } from "@/components/Icons";
 import { api } from "@/lib/api";
+import type { PipelineStatusResponse } from "@/lib/api";
 import type {
   PipelineStage,
   TableProgress as TableProgressType,
@@ -63,6 +64,19 @@ const INITIAL_STAGES: PipelineStage[] = [
   { id: "validate", name: "Validating Output", description: "Ensuring quality and privacy", status: "pending", progress: 0 },
 ];
 
+// Map backend pipeline stage names to frontend stage IDs
+const STAGE_MAP: Record<string, string> = {
+  connecting: "connect",
+  schema_discovery: "schema",
+  sensitivity_classification: "pii",
+  pattern_analysis: "patterns",
+  relationship_mapping: "relations",
+  model_training: "train",
+  planning: "plan",
+  seeding: "generate",
+  validation: "validate",
+};
+
 export default function Dashboard() {
   const [isDemoMode, setIsDemoMode] = useState(ENV_DEMO_MODE);
   const [stages, setStages] = useState<PipelineStage[]>(ENV_DEMO_MODE ? DEMO_STAGES : INITIAL_STAGES);
@@ -75,6 +89,14 @@ export default function Dashboard() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [isAddingSource, setIsAddingSource] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
+  const [pipelineStats, setPipelineStats] = useState<{
+    tablesAnalyzed: number;
+    tablesWithData: number;
+    tablesSkipped: number;
+    tablesSeeded: number;
+    totalRowsGenerated: number;
+    skippedTableNames: string[];
+  } | null>(null);
 
   // Fetch sources from API on mount (live mode)
   useEffect(() => {
@@ -243,27 +265,102 @@ export default function Dashboard() {
     return () => clearInterval(interval);
   }, [stages]);
 
+  // Poll job status and update UI with real pipeline state
+  const pollJobStatus = useCallback((jobId: string) => {
+    const interval = setInterval(async () => {
+      try {
+        const status: PipelineStatusResponse = await api.getJobStatus(jobId);
+
+        // Update pipeline stats
+        setPipelineStats({
+          tablesAnalyzed: status.total_tables + status.tables_skipped,
+          tablesWithData: status.tables_with_data,
+          tablesSkipped: status.tables_skipped,
+          tablesSeeded: status.tables_completed,
+          totalRowsGenerated: status.total_rows_generated,
+          skippedTableNames: status.skipped_table_names || [],
+        });
+
+        // Update stages from real status
+        if (status.stages && status.stages.length > 0) {
+          setStages(prev => {
+            const newStages = [...prev];
+            for (const backendStage of status.stages) {
+              const frontendId = STAGE_MAP[backendStage.stage];
+              if (!frontendId) continue;
+              const idx = newStages.findIndex(s => s.id === frontendId);
+              if (idx === -1) continue;
+
+              const stageStatus = backendStage.status === "completed" ? "completed" as const
+                : backendStage.status === "in_progress" ? "in_progress" as const
+                : backendStage.status === "failed" ? "failed" as const
+                : "pending" as const;
+
+              newStages[idx] = {
+                ...newStages[idx],
+                status: stageStatus,
+                progress: backendStage.progress_percent,
+              };
+            }
+            return newStages;
+          });
+        }
+
+        // Update table progress from seeding stage
+        const seedingStage = status.stages?.find(s => s.stage === "seeding");
+        if (seedingStage && seedingStage.tables.length > 0) {
+          setTables(seedingStage.tables.map(t => ({
+            name: t.table_name,
+            status: t.status === "completed" ? "completed" as const
+              : t.status === "in_progress" ? "in_progress" as const
+              : "pending" as const,
+            rowsGenerated: t.rows_processed,
+            totalRows: t.total_rows,
+            progress: t.progress_percent,
+          })));
+        }
+
+        // Update overall progress
+        if (status.stages && status.stages.length > 0) {
+          const completed = status.stages.filter(s => s.status === "completed").length;
+          setOverallProgress(Math.round((completed / status.stages.length) * 100));
+        }
+
+        // Check if pipeline finished
+        if (status.overall_status === "completed") {
+          clearInterval(interval);
+          setIsRunning(false);
+          setShowVictory(true);
+          setStatusMessage(
+            `Generation complete! ${status.tables_completed} tables seeded, ` +
+            `${status.total_rows_generated} rows generated.` +
+            (status.tables_skipped > 0 ? ` ${status.tables_skipped} empty tables skipped.` : "")
+          );
+        } else if (status.overall_status === "failed") {
+          clearInterval(interval);
+          setIsRunning(false);
+          setStatusMessage(`Pipeline failed: ${status.error_message || "Unknown error"}`);
+        }
+      } catch {
+        // Status not available yet, keep polling
+      }
+    }, 2000);
+
+    return () => clearInterval(interval);
+  }, []);
+
   // Start generation (live mode) - calls real API
   const handleStartGenerationLive = async () => {
     if (!selectedSource) return;
 
     setIsRunning(true);
+    setPipelineStats(null);
     setStatusMessage("Starting generation pipeline...");
 
-    // Reset stages to show progress
+    // Reset stages
     setStages(INITIAL_STAGES.map((s, i) => i === 0 ? { ...s, status: "in_progress" as const, progress: 10 } : s));
     setOverallProgress(0);
-
-    // Set up tables from the selected source
-    if (selectedSource.tables && selectedSource.tables.length > 0) {
-      setTables(selectedSource.tables.map((name) => ({
-        name,
-        status: "pending" as const,
-        rowsGenerated: 0,
-        totalRows: 1000,
-        progress: 0,
-      })));
-    }
+    setTables([]);
 
     try {
       const result = await api.trainAndSeed({
@@ -274,67 +371,13 @@ export default function Dashboard() {
 
       setStatusMessage(`Pipeline started (Job: ${result.job_id}). Generating synthetic data...`);
 
-      // Simulate progress since we don't have real WebSocket polling yet
-      simulateRealPipeline();
+      // Start polling for real status updates
+      pollJobStatus(result.job_id);
     } catch (err) {
       setIsRunning(false);
       setStatusMessage(`Generation failed: ${err instanceof Error ? err.message : "Unknown error"}`);
       setStages(INITIAL_STAGES);
     }
-  };
-
-  // Simulate real pipeline progress (will be replaced by WebSocket updates)
-  const simulateRealPipeline = () => {
-    let stageIdx = 0;
-    const interval = setInterval(() => {
-      setStages(prev => {
-        const newStages = [...prev];
-
-        if (stageIdx >= newStages.length) {
-          clearInterval(interval);
-          setIsRunning(false);
-          setShowVictory(true);
-          setStatusMessage("Generation complete!");
-          return newStages;
-        }
-
-        // Complete previous stage
-        if (stageIdx > 0) {
-          newStages[stageIdx - 1].status = "completed";
-          newStages[stageIdx - 1].progress = 100;
-        }
-
-        // Start current stage
-        newStages[stageIdx].status = "in_progress";
-        newStages[stageIdx].progress = 50;
-
-        const completed = newStages.filter(s => s.status === "completed").length;
-        setOverallProgress(Math.round((completed / newStages.length) * 100 + 50 / newStages.length));
-
-        stageIdx++;
-        return newStages;
-      });
-
-      // Progress tables
-      setTables(prev => {
-        if (prev.length === 0) return prev;
-        const newTables = [...prev];
-        const pending = newTables.find(t => t.status === "pending");
-        const inProgress = newTables.find(t => t.status === "in_progress");
-
-        if (inProgress) {
-          inProgress.rowsGenerated = Math.min(inProgress.totalRows, inProgress.rowsGenerated + 200);
-          inProgress.progress = Math.round((inProgress.rowsGenerated / inProgress.totalRows) * 100);
-          if (inProgress.progress >= 100) {
-            inProgress.status = "completed";
-            if (pending) pending.status = "in_progress";
-          }
-        } else if (pending) {
-          pending.status = "in_progress";
-        }
-        return newTables;
-      });
-    }, 1500);
   };
 
   const handleStartGeneration = () => {
@@ -413,6 +456,32 @@ export default function Dashboard() {
       {statusMessage && (
         <div className="mb-6 px-4 py-3 rounded-lg bg-dark-800 border border-dark-700 text-sm text-dark-300">
           {statusMessage}
+        </div>
+      )}
+
+      {/* Pipeline stats (shown during/after generation) */}
+      {pipelineStats && (
+        <div className="mb-6 grid grid-cols-2 md:grid-cols-5 gap-3">
+          <div className="px-4 py-3 rounded-lg bg-dark-800 border border-dark-700 text-center">
+            <p className="text-lg font-bold text-dark-100">{pipelineStats.tablesAnalyzed}</p>
+            <p className="text-xs text-dark-500">Analyzed</p>
+          </div>
+          <div className="px-4 py-3 rounded-lg bg-dark-800 border border-success-500/30 text-center">
+            <p className="text-lg font-bold text-success-400">{pipelineStats.tablesWithData}</p>
+            <p className="text-xs text-dark-500">With Data</p>
+          </div>
+          <div className="px-4 py-3 rounded-lg bg-dark-800 border border-warning-500/30 text-center">
+            <p className="text-lg font-bold text-warning-400">{pipelineStats.tablesSkipped}</p>
+            <p className="text-xs text-dark-500">Skipped</p>
+          </div>
+          <div className="px-4 py-3 rounded-lg bg-dark-800 border border-primary-500/30 text-center">
+            <p className="text-lg font-bold text-primary-400">{pipelineStats.tablesSeeded}</p>
+            <p className="text-xs text-dark-500">Seeded</p>
+          </div>
+          <div className="px-4 py-3 rounded-lg bg-dark-800 border border-accent-500/30 text-center">
+            <p className="text-lg font-bold text-accent-400">{pipelineStats.totalRowsGenerated.toLocaleString()}</p>
+            <p className="text-xs text-dark-500">Rows Generated</p>
+          </div>
         </div>
       )}
 

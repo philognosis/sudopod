@@ -169,6 +169,28 @@ class SyntheticPipeline:
 
                 break
 
+    def _filter_empty_tables(self):
+        """Filter out tables with no rows (no training data available)."""
+        all_tables = self.schema_analysis.tables
+        trainable = [t for t in all_tables if t.row_count and t.row_count > 0]
+        skipped = [t for t in all_tables if not t.row_count or t.row_count == 0]
+
+        skipped_names = [t.name for t in skipped]
+
+        self.status.tables_with_data = len(trainable)
+        self.status.tables_skipped = len(skipped)
+        self.status.skipped_table_names = skipped_names
+
+        if skipped_names:
+            logger.info(
+                f"Skipping {len(skipped_names)} empty tables: {skipped_names}. "
+                f"Proceeding with {len(trainable)} tables that have training data."
+            )
+
+        # Replace schema tables with only trainable ones
+        self.schema_analysis.tables = trainable
+        self.status.total_tables = len(trainable)
+
     async def run(self) -> PipelineStatus:
         """Execute the complete pipeline"""
         logger.info(f"Starting pipeline for source: {self.source.name}")
@@ -182,6 +204,9 @@ class SyntheticPipeline:
 
             # Stage 2: Schema Discovery
             await self._stage_schema_discovery()
+
+            # Filter out empty tables (no training data)
+            self._filter_empty_tables()
 
             # Stage 3: Pattern Analysis
             await self._stage_pattern_analysis()

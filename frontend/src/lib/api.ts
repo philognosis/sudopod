@@ -74,6 +74,39 @@ export interface TrainAndSeedResponse {
   message: string;
 }
 
+export interface PipelineTableStatus {
+  table_name: string;
+  status: string;
+  rows_processed: number;
+  total_rows: number;
+  progress_percent: number;
+}
+
+export interface PipelineStageStatus {
+  stage: string;
+  status: string;
+  progress_percent: number;
+  message: string;
+  tables: PipelineTableStatus[];
+}
+
+export interface PipelineStatusResponse {
+  job_id: string;
+  source_id: string;
+  source_name: string;
+  overall_status: string;
+  current_stage: string;
+  stages: PipelineStageStatus[];
+  total_tables: number;
+  tables_with_data: number;
+  tables_skipped: number;
+  skipped_table_names: string[];
+  tables_completed: number;
+  total_rows_generated: number;
+  error_message?: string;
+  sudo_won: boolean;
+}
+
 export interface HealthResponse {
   status: string;
   version: string;
@@ -145,7 +178,7 @@ export const api = {
     return handleResponse(response);
   },
 
-  async getJobStatus(jobId: string): Promise<unknown> {
+  async getJobStatus(jobId: string): Promise<PipelineStatusResponse> {
     const response = await fetch(`${API_BASE_URL}/api/v1/jobs/${jobId}/status`);
     return handleResponse(response);
   },
