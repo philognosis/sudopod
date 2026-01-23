@@ -454,12 +454,13 @@ class MySQLConnector(BaseSQLConnector):
         if total <= sample_size:
             return list(self.read_data(table_name, limit=total))
 
-        query = f"SELECT * FROM {table_name} ORDER BY RAND() LIMIT {sample_size}"
+        qualified = self._qualified_table_name(table_name)
+        query = f"SELECT * FROM {qualified} ORDER BY RAND() LIMIT {sample_size}"
 
         with self._engine.connect() as conn:
             result = conn.execute(text(query))
-            columns = result.keys()
-            return [dict(zip(columns, row)) for row in result]
+            col_names = list(result.keys())
+            return [dict(zip(col_names, row)) for row in result]
 
 
 @register_connector(DataSourceType.SQLITE)
@@ -499,9 +500,10 @@ class MSSQLConnector(BaseSQLConnector):
         if total <= sample_size:
             return list(self.read_data(table_name, limit=total))
 
-        query = f"SELECT TOP {sample_size} * FROM {table_name} ORDER BY NEWID()"
+        qualified = self._qualified_table_name(table_name)
+        query = f"SELECT TOP {sample_size} * FROM {qualified} ORDER BY NEWID()"
 
         with self._engine.connect() as conn:
             result = conn.execute(text(query))
-            columns = result.keys()
-            return [dict(zip(columns, row)) for row in result]
+            col_names = list(result.keys())
+            return [dict(zip(col_names, row)) for row in result]
