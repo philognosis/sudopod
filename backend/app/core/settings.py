@@ -47,9 +47,9 @@ class Settings(BaseSettings):
         description="Secret key for signing"
     )
     api_key_header: str = Field(default="X-API-Key", description="API key header name")
-    cors_origins: List[str] = Field(
-        default=["http://localhost:3000", "http://localhost:5173"],
-        description="Allowed CORS origins"
+    cors_origins: str = Field(
+        default="http://localhost:3000,http://localhost:5173",
+        description="Allowed CORS origins (comma-separated)"
     )
 
     # Database (metadata storage - PostgreSQL)
@@ -100,13 +100,10 @@ class Settings(BaseSettings):
             raise ValueError(f"environment must be one of: {allowed}")
         return v.lower()
 
-    @field_validator("cors_origins", mode="before")
-    @classmethod
-    def parse_cors_origins(cls, v):
-        """Parse CORS origins from comma-separated string or list."""
-        if isinstance(v, str):
-            return [origin.strip() for origin in v.split(",") if origin.strip()]
-        return v
+    @property
+    def cors_origins_list(self) -> list:
+        """Parse CORS origins from comma-separated string."""
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
     @property
     def is_production(self) -> bool:

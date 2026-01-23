@@ -4,7 +4,6 @@ Database connectors for SQL databases
 
 import logging
 from typing import Dict, List, Any, Optional, Iterator
-from contextlib import contextmanager
 import re
 
 from .base import BaseConnector, register_connector
@@ -101,7 +100,7 @@ class BaseSQLConnector(BaseConnector):
     def connect(self) -> bool:
         """Connect to the database using SQLAlchemy"""
         try:
-            from sqlalchemy import create_engine, MetaData
+            from sqlalchemy import create_engine, MetaData, text
 
             conn_string = self._get_connection_string()
             self._engine = create_engine(
@@ -112,10 +111,11 @@ class BaseSQLConnector(BaseConnector):
 
             # Test connection
             with self._engine.connect() as conn:
-                conn.execute("SELECT 1")
+                conn.execute(text("SELECT 1"))
 
-            self._metadata = MetaData()
-            self._metadata.reflect(bind=self._engine)
+            # Reflect schema - only public schema for PostgreSQL
+            self._metadata = MetaData(schema=self._get_schema())
+            self._metadata.reflect(bind=self._engine, schema=self._get_schema())
             self._is_connected = True
 
             logger.info(f"Connected to {self.source.type.value}: {self.source.name}")
@@ -125,6 +125,10 @@ class BaseSQLConnector(BaseConnector):
             logger.error(f"Connection failed: {str(e)}")
             self._is_connected = False
             raise
+
+    def _get_schema(self) -> Optional[str]:
+        """Get schema to reflect. Override in subclasses."""
+        return None
 
     def disconnect(self) -> bool:
         """Disconnect from the database"""
@@ -141,12 +145,13 @@ class BaseSQLConnector(BaseConnector):
     def test_connection(self) -> bool:
         """Test database connection"""
         try:
+            from sqlalchemy import text
             if self._engine:
                 with self._engine.connect() as conn:
-                    conn.execute("SELECT 1")
+                    conn.execute(text("SELECT 1"))
                 return True
             return False
-        except:
+        except Exception:
             return False
 
     def get_tables(self) -> List[str]:
@@ -154,7 +159,13 @@ class BaseSQLConnector(BaseConnector):
         if not self._is_connected:
             raise RuntimeError("Not connected to database")
 
-        return list(self._metadata.tables.keys())
+        schema = self._get_schema()
+        tables = []
+        for key in self._metadata.tables.keys():
+            # Strip schema prefix if present (e.g., "public.employees" -> "employees")
+            name = key.split(".")[-1] if "." in key else key
+            tables.append(name)
+        return tables
 
     def get_table_schema(self, table_name: str) -> TableSchema:
         """Get detailed schema for a table"""
@@ -164,10 +175,11 @@ class BaseSQLConnector(BaseConnector):
             raise RuntimeError("Not connected to database")
 
         inspector = inspect(self._engine)
+        schema = self._get_schema()
 
         # Get columns
         columns = []
-        for col in inspector.get_columns(table_name):
+        for col in inspector.get_columns(table_name, schema=schema):
             col_type = str(col['type']).lower()
             # Extract base type (e.g., "varchar(255)" -> "varchar")
             base_type = re.split(r'[\(\[]', col_type)[0].strip()
@@ -183,7 +195,7 @@ class BaseSQLConnector(BaseConnector):
             columns.append(column)
 
         # Get primary keys
-        pk_constraint = inspector.get_pk_constraint(table_name)
+        pk_constraint = inspector.get_pk_constraint(table_name, schema=schema)
         primary_keys = pk_constraint.get('constrained_columns', []) if pk_constraint else []
 
         # Mark primary key columns
@@ -194,7 +206,7 @@ class BaseSQLConnector(BaseConnector):
 
         # Get foreign keys
         foreign_keys = []
-        for fk in inspector.get_foreign_keys(table_name):
+        for fk in inspector.get_foreign_keys(table_name, schema=schema):
             foreign_keys.extend(fk.get('constrained_columns', []))
             # Mark FK columns
             for col in columns:
@@ -205,7 +217,7 @@ class BaseSQLConnector(BaseConnector):
 
         # Get unique constraints
         unique_constraints = []
-        for uc in inspector.get_unique_constraints(table_name):
+        for uc in inspector.get_unique_constraints(table_name, schema=schema):
             unique_cols = uc.get('column_names', [])
             unique_constraints.append(unique_cols)
             if len(unique_cols) == 1:
@@ -244,10 +256,11 @@ class BaseSQLConnector(BaseConnector):
             raise RuntimeError("Not connected to database")
 
         inspector = inspect(self._engine)
+        schema = self._get_schema()
         relationships = []
 
         for table_name in self.get_tables():
-            for fk in inspector.get_foreign_keys(table_name):
+            for fk in inspector.get_foreign_keys(table_name, schema=schema):
                 rel_type = RelationshipType.MANY_TO_ONE
 
                 # Check for self-referential (hierarchy)
@@ -271,6 +284,13 @@ class BaseSQLConnector(BaseConnector):
 
         return relationships
 
+    def _qualified_table_name(self, table_name: str) -> str:
+        """Get schema-qualified table name for SQL queries."""
+        schema = self._get_schema()
+        if schema:
+            return f'"{schema}"."{table_name}"'
+        return f'"{table_name}"'
+
     def get_row_count(self, table_name: str) -> int:
         """Get row count for a table"""
         from sqlalchemy import text
@@ -278,8 +298,9 @@ class BaseSQLConnector(BaseConnector):
         if not self._is_connected:
             raise RuntimeError("Not connected to database")
 
+        qualified = self._qualified_table_name(table_name)
         with self._engine.connect() as conn:
-            result = conn.execute(text(f"SELECT COUNT(*) FROM {table_name}"))
+            result = conn.execute(text(f"SELECT COUNT(*) FROM {qualified}"))
             return result.scalar()
 
     def read_data(
@@ -295,8 +316,9 @@ class BaseSQLConnector(BaseConnector):
         if not self._is_connected:
             raise RuntimeError("Not connected to database")
 
-        col_str = ", ".join(columns) if columns else "*"
-        query = f"SELECT {col_str} FROM {table_name}"
+        qualified = self._qualified_table_name(table_name)
+        col_str = ", ".join(f'"{c}"' for c in columns) if columns else "*"
+        query = f"SELECT {col_str} FROM {qualified}"
 
         if limit:
             query += f" LIMIT {limit}"
@@ -305,9 +327,9 @@ class BaseSQLConnector(BaseConnector):
 
         with self._engine.connect() as conn:
             result = conn.execute(text(query))
-            columns = result.keys()
+            col_names = list(result.keys())
             for row in result:
-                yield dict(zip(columns, row))
+                yield dict(zip(col_names, row))
 
     def sample_data(
         self,
@@ -327,12 +349,13 @@ class BaseSQLConnector(BaseConnector):
             return list(self.read_data(table_name, limit=total))
 
         # Random sample (database-specific implementations should override)
-        query = f"SELECT * FROM {table_name} ORDER BY RANDOM() LIMIT {sample_size}"
+        qualified = self._qualified_table_name(table_name)
+        query = f"SELECT * FROM {qualified} ORDER BY RANDOM() LIMIT {sample_size}"
 
         with self._engine.connect() as conn:
             result = conn.execute(text(query))
-            columns = result.keys()
-            return [dict(zip(columns, row)) for row in result]
+            col_names = list(result.keys())
+            return [dict(zip(col_names, row)) for row in result]
 
     def get_statistics(self, table_name: str, column_name: str) -> Dict[str, Any]:
         """Get statistics for a column"""
@@ -342,15 +365,16 @@ class BaseSQLConnector(BaseConnector):
             raise RuntimeError("Not connected to database")
 
         stats = {}
+        qualified = self._qualified_table_name(table_name)
 
         with self._engine.connect() as conn:
             # Count and null count
             result = conn.execute(text(f"""
                 SELECT
                     COUNT(*) as total,
-                    COUNT({column_name}) as non_null,
-                    COUNT(DISTINCT {column_name}) as distinct_count
-                FROM {table_name}
+                    COUNT("{column_name}") as non_null,
+                    COUNT(DISTINCT "{column_name}") as distinct_count
+                FROM {qualified}
             """))
             row = result.fetchone()
             stats['total'] = row[0]
@@ -366,13 +390,20 @@ class BaseSQLConnector(BaseConnector):
 class PostgreSQLConnector(BaseSQLConnector):
     """PostgreSQL database connector"""
 
+    def _get_schema(self) -> Optional[str]:
+        """PostgreSQL uses 'public' schema by default."""
+        return "public"
+
     def _get_connection_string(self) -> str:
+        from urllib.parse import quote_plus
         conn = self.source.connection
         if conn.connection_string:
             return conn.connection_string
 
+        password = quote_plus(conn.password) if conn.password else ""
+        username = quote_plus(conn.username) if conn.username else ""
         return (
-            f"postgresql://{conn.username}:{conn.password}@"
+            f"postgresql://{username}:{password}@"
             f"{conn.host}:{conn.port or 5432}/{conn.database}"
         )
 
@@ -386,17 +417,18 @@ class PostgreSQLConnector(BaseSQLConnector):
             return list(self.read_data(table_name, limit=total))
 
         # Use TABLESAMPLE for efficiency on large tables
+        qualified = self._qualified_table_name(table_name)
         percentage = min(100, (sample_size / total) * 100 * 2)  # 2x for safety
         query = f"""
-            SELECT * FROM {table_name}
+            SELECT * FROM {qualified}
             TABLESAMPLE BERNOULLI({percentage})
             LIMIT {sample_size}
         """
 
         with self._engine.connect() as conn:
             result = conn.execute(text(query))
-            columns = result.keys()
-            return [dict(zip(columns, row)) for row in result]
+            col_names = list(result.keys())
+            return [dict(zip(col_names, row)) for row in result]
 
 
 @register_connector(DataSourceType.MYSQL)

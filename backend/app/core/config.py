@@ -46,7 +46,12 @@ class Settings(BaseSettings):
     # Security
     secret_key: str = os.getenv("SECRET_KEY", "change-me-in-production")
     api_key_header: str = "X-API-Key"
-    cors_origins: List[str] = ["http://localhost:3000", "http://localhost:5173"]
+    cors_origins: str = "http://localhost:3000,http://localhost:5173"
+
+    @property
+    def cors_origins_list(self) -> List[str]:
+        """Parse CORS origins from comma-separated string."""
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
     # Database (metadata storage - PostgreSQL)
     database_url: str = "postgresql://sudopod:sudopod_secret@localhost:5432/sudopod"
