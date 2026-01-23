@@ -48,12 +48,13 @@ class GenerationService:
         """
         logger.info(f"Starting Train and Seed for source: {request.source_id}")
 
-        # Get data source (returns dict from DB service)
-        source_dict = data_source_service.get(request.source_id)
+        # Get data source with full connection info (includes password)
+        source_dict = data_source_service.get_connection_info(request.source_id)
         if not source_dict:
             raise ValueError(f"Data source not found: {request.source_id}")
 
         source_name = source_dict.get("name", "Unknown")
+        conn_info = source_dict.get("connection", {})
 
         # Build a DataSource pydantic model for the pipeline
         source = DataSource(
@@ -61,11 +62,13 @@ class GenerationService:
             name=source_name,
             type=DataSourceType(source_dict["type"]),
             connection=ConnectionConfig(
-                host=source_dict.get("connection", {}).get("host"),
-                port=source_dict.get("connection", {}).get("port"),
-                database=source_dict.get("connection", {}).get("database"),
-                username=source_dict.get("connection", {}).get("username"),
-                ssl_enabled=source_dict.get("connection", {}).get("ssl_enabled", False),
+                host=conn_info.get("host"),
+                port=conn_info.get("port"),
+                database=conn_info.get("database"),
+                username=conn_info.get("username"),
+                password=conn_info.get("password"),
+                connection_string=conn_info.get("connection_string"),
+                ssl_enabled=conn_info.get("ssl_enabled", False),
             ),
             tables=source_dict.get("tables", []),
         )

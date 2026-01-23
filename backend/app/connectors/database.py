@@ -85,6 +85,21 @@ SQL_TYPE_MAP = {
 }
 
 
+def _resolve_host(host: Optional[str]) -> Optional[str]:
+    """Resolve localhost to host.docker.internal when running inside Docker."""
+    if not host:
+        return host
+    if host in ("localhost", "127.0.0.1") and _is_docker():
+        return "host.docker.internal"
+    return host
+
+
+def _is_docker() -> bool:
+    """Check if running inside a Docker container."""
+    import os
+    return os.path.exists("/.dockerenv") or os.environ.get("SUDOPOD_DATABASE_URL", "").startswith("postgresql://")
+
+
 class BaseSQLConnector(BaseConnector):
     """Base class for SQL database connectors"""
 
@@ -402,9 +417,10 @@ class PostgreSQLConnector(BaseSQLConnector):
 
         password = quote_plus(conn.password) if conn.password else ""
         username = quote_plus(conn.username) if conn.username else ""
+        host = _resolve_host(conn.host)
         return (
             f"postgresql://{username}:{password}@"
-            f"{conn.host}:{conn.port or 5432}/{conn.database}"
+            f"{host}:{conn.port or 5432}/{conn.database}"
         )
 
     def sample_data(self, table_name: str, sample_size: int = 1000) -> List[Dict[str, Any]]:
@@ -436,13 +452,17 @@ class MySQLConnector(BaseSQLConnector):
     """MySQL database connector"""
 
     def _get_connection_string(self) -> str:
+        from urllib.parse import quote_plus
         conn = self.source.connection
         if conn.connection_string:
             return conn.connection_string
 
+        password = quote_plus(conn.password) if conn.password else ""
+        username = quote_plus(conn.username) if conn.username else ""
+        host = _resolve_host(conn.host)
         return (
-            f"mysql+pymysql://{conn.username}:{conn.password}@"
-            f"{conn.host}:{conn.port or 3306}/{conn.database}"
+            f"mysql+pymysql://{username}:{password}@"
+            f"{host}:{conn.port or 3306}/{conn.database}"
         )
 
     def sample_data(self, table_name: str, sample_size: int = 1000) -> List[Dict[str, Any]]:
@@ -481,13 +501,17 @@ class MSSQLConnector(BaseSQLConnector):
     """Microsoft SQL Server connector"""
 
     def _get_connection_string(self) -> str:
+        from urllib.parse import quote_plus
         conn = self.source.connection
         if conn.connection_string:
             return conn.connection_string
 
+        password = quote_plus(conn.password) if conn.password else ""
+        username = quote_plus(conn.username) if conn.username else ""
+        host = _resolve_host(conn.host)
         return (
-            f"mssql+pyodbc://{conn.username}:{conn.password}@"
-            f"{conn.host}:{conn.port or 1433}/{conn.database}"
+            f"mssql+pyodbc://{username}:{password}@"
+            f"{host}:{conn.port or 1433}/{conn.database}"
             "?driver=ODBC+Driver+17+for+SQL+Server"
         )
 

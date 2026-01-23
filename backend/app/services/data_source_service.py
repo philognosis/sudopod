@@ -68,6 +68,17 @@ class DataSourceService:
                 return None
             return model.to_dict()
 
+    def get_connection_info(self, source_id: str) -> Optional[dict]:
+        """Get full connection info including password (for internal pipeline use only)."""
+        with get_db_session() as db:
+            model = db.query(DataSourceModel).filter(DataSourceModel.id == source_id).first()
+            if not model:
+                return None
+            result = model.to_dict()
+            result["connection"]["password"] = model.password
+            result["connection"]["connection_string"] = model.connection_string
+            return result
+
     def get_all(self) -> List[dict]:
         """Get all data sources."""
         with get_db_session() as db:

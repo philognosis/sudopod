@@ -8,6 +8,8 @@ services:
       dockerfile: Dockerfile
     ports:
       - "8000:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       - SUDOPOD_DATABASE_URL=postgresql://sudopod:sudopod_secret@postgres:5432/sudopod
       - SUDOPOD_REDIS_URL=redis://redis:6379/0
