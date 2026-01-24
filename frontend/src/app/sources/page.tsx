@@ -40,7 +40,6 @@ function StatusBadge({ status }: { status: string }) {
 
 function JobRow({ job }: { job: JobHistoryItem }) {
   const result = job.result;
-  const outputFiles = result?.output_files || {};
   const tableStatuses = job.table_statuses || [];
 
   const statsText = result
@@ -71,10 +70,24 @@ function JobRow({ job }: { job: JobHistoryItem }) {
 
         {/* Download */}
         <div className="col-span-3 flex gap-2 justify-end">
-          {job.status === "completed" && Object.keys(outputFiles).length > 0 && (
+          {job.status === "completed" && (
             <>
-              <DownloadButton jobId={job.id} files={outputFiles} format="csv" />
-              <DownloadButton jobId={job.id} files={outputFiles} format="json" />
+              <a
+                href={api.getDownloadUrl(job.id, "synthetic_data.json")}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3 py-1.5 text-xs font-medium rounded border border-dark-600 hover:border-primary-500/50 text-dark-300 hover:text-primary-400 transition-colors"
+              >
+                JSON
+              </a>
+              <a
+                href={api.getDownloadUrl(job.id, "synthetic_data.xlsx")}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3 py-1.5 text-xs font-medium rounded border border-dark-600 hover:border-success-500/50 text-dark-300 hover:text-success-400 transition-colors"
+              >
+                Excel
+              </a>
             </>
           )}
         </div>
@@ -93,36 +106,6 @@ function JobRow({ job }: { job: JobHistoryItem }) {
         </div>
       )}
     </div>
-  );
-}
-
-function DownloadButton({
-  jobId,
-  files,
-  format,
-}: {
-  jobId: string;
-  files: Record<string, string[]>;
-  format: "csv" | "json";
-}) {
-  const handleDownload = () => {
-    // Download all files of this format
-    const idx = format === "csv" ? 0 : 1;
-    Object.values(files).forEach((filePair) => {
-      if (filePair[idx]) {
-        const url = api.getDownloadUrl(jobId, filePair[idx]);
-        window.open(url, "_blank");
-      }
-    });
-  };
-
-  return (
-    <button
-      onClick={handleDownload}
-      className="px-3 py-1.5 text-xs font-medium rounded border border-dark-600 hover:border-primary-500/50 text-dark-300 hover:text-primary-400 transition-colors"
-    >
-      {format.toUpperCase()}
-    </button>
   );
 }
 

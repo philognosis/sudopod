@@ -226,7 +226,10 @@ class SyntheticPipeline:
             # Stage 8: Seeding (Generation)
             await self._stage_seeding()
 
-            # Persist generated data to CSV + JSON files
+            # Insert generated data into destination database
+            await self._insert_to_destination()
+
+            # Persist generated data to JSON + Excel files
             await self._persist_output()
 
             # Stage 9: Validation
@@ -687,9 +690,41 @@ class SyntheticPipeline:
             "total_rows": self.status.total_rows_generated
         })
 
+    async def _insert_to_destination(self):
+        """Insert generated rows into the destination database."""
+        from sqlalchemy import text
+
+        if not self.generated_data or not self.connector or not self.connector.is_connected:
+            logger.warning("Cannot insert: no data or not connected")
+            return
+
+        logger.info("Inserting generated rows into destination database...")
+        engine = self.connector._engine
+
+        for table_name, rows in self.generated_data.items():
+            if not rows:
+                continue
+
+            columns = list(rows[0].keys())
+            qualified = self.connector._qualified_table_name(table_name)
+            placeholders = ", ".join(f":{col}" for col in columns)
+            col_list = ", ".join(f'"{col}"' for col in columns)
+            insert_sql = f'INSERT INTO {qualified} ({col_list}) VALUES ({placeholders})'
+
+            try:
+                with engine.begin() as conn:
+                    for row in rows:
+                        # Convert None-like values
+                        clean_row = {k: (None if v == "" else v) for k, v in row.items()}
+                        conn.execute(text(insert_sql), clean_row)
+
+                logger.info(f"Inserted {len(rows)} rows into {table_name}")
+            except Exception as e:
+                logger.error(f"Failed to insert into {table_name}: {e}")
+                # Continue with other tables even if one fails
+
     async def _persist_output(self):
-        """Write generated data to CSV and JSON files."""
-        import csv
+        """Write generated data to a single JSON file and a single Excel file."""
         import json as json_lib
         import os
 
@@ -701,26 +736,44 @@ class SyntheticPipeline:
         job_dir = os.path.join(output_base, self.job_id)
         os.makedirs(job_dir, exist_ok=True)
 
-        output_files = {}
-
+        # Build consolidated data
+        all_data = {}
         for table_name, rows in self.generated_data.items():
-            if not rows:
-                continue
+            if rows:
+                all_data[table_name] = rows
 
-            # Write CSV
-            csv_path = os.path.join(job_dir, f"{table_name}.csv")
-            with open(csv_path, "w", newline="", encoding="utf-8") as f:
-                writer = csv.DictWriter(f, fieldnames=rows[0].keys())
-                writer.writeheader()
+        # Write single JSON file (all tables)
+        json_path = os.path.join(job_dir, "synthetic_data.json")
+        with open(json_path, "w", encoding="utf-8") as f:
+            json_lib.dump(all_data, f, indent=2, default=str)
+
+        # Write single Excel file (one sheet per table)
+        excel_path = os.path.join(job_dir, "synthetic_data.xlsx")
+        try:
+            from openpyxl import Workbook
+            wb = Workbook()
+            # Remove default sheet
+            wb.remove(wb.active)
+
+            for table_name, rows in all_data.items():
+                if not rows:
+                    continue
+                # Sheet names max 31 chars
+                sheet_name = table_name[:31]
+                ws = wb.create_sheet(title=sheet_name)
+
+                # Header row
+                columns = list(rows[0].keys())
+                ws.append(columns)
+
+                # Data rows
                 for row in rows:
-                    writer.writerow({k: str(v) if v is not None else "" for k, v in row.items()})
+                    ws.append([str(v) if v is not None else "" for v in (row.get(c) for c in columns)])
 
-            # Write JSON
-            json_path = os.path.join(job_dir, f"{table_name}.json")
-            with open(json_path, "w", encoding="utf-8") as f:
-                json_lib.dump(rows, f, indent=2, default=str)
-
-            output_files[table_name] = [f"{table_name}.csv", f"{table_name}.json"]
+            wb.save(excel_path)
+            logger.info(f"Excel file written: {excel_path}")
+        except Exception as e:
+            logger.error(f"Failed to write Excel file: {e}")
 
         # Write manifest
         manifest = {
@@ -732,19 +785,23 @@ class SyntheticPipeline:
             "tables_skipped": self.status.tables_skipped,
             "skipped_table_names": self.status.skipped_table_names,
             "total_rows": self.status.total_rows_generated,
+            "files": ["synthetic_data.json", "synthetic_data.xlsx"],
             "tables": {
-                name: {"rows": len(self.generated_data.get(name, [])), "files": files}
-                for name, files in output_files.items()
+                name: {"rows": len(rows)}
+                for name, rows in all_data.items()
             },
         }
         manifest_path = os.path.join(job_dir, "manifest.json")
         with open(manifest_path, "w", encoding="utf-8") as f:
             json_lib.dump(manifest, f, indent=2)
 
+        # Store output info in status
         self.status.output_location = job_dir
-        self.status.output_files = output_files
+        self.status.output_files = {
+            "_all": ["synthetic_data.json", "synthetic_data.xlsx"]
+        }
 
-        logger.info(f"Persisted output to {job_dir}: {len(output_files)} tables")
+        logger.info(f"Persisted output to {job_dir}: {len(all_data)} tables")
 
     async def _stage_validation(self):
         """Stage 9: Validate generated data"""

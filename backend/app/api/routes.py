@@ -262,7 +262,12 @@ async def download_file(job_id: str, filename: str):
     if not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="File not found")
 
-    media_type = "text/csv" if filename.endswith(".csv") else "application/json"
+    if filename.endswith(".csv"):
+        media_type = "text/csv"
+    elif filename.endswith(".xlsx"):
+        media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    else:
+        media_type = "application/json"
     return FileResponse(
         file_path,
         media_type=media_type,
