@@ -131,6 +131,8 @@ class GenerationJobModel(Base):
             "stages": self.stages_json,
             "table_statuses": self.table_statuses_json,
             "rows_generated": self.rows_generated,
+            "output_location": self.output_location,
+            "result": self.result_json,
             "error_message": self.error_message,
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "started_at": self.started_at.isoformat() if self.started_at else None,

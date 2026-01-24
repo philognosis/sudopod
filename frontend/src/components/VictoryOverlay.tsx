@@ -12,6 +12,11 @@ interface ConfettiPiece {
 interface VictoryOverlayProps {
   isVisible: boolean;
   onClose?: () => void;
+  stats?: {
+    tablesSeeded: number;
+    totalRows: number;
+    tablesSkipped: number;
+  };
 }
 
 const CONFETTI_COLORS = [
@@ -25,7 +30,7 @@ const CONFETTI_COLORS = [
   "#facc15",
 ];
 
-export default function VictoryOverlay({ isVisible, onClose }: VictoryOverlayProps) {
+export default function VictoryOverlay({ isVisible, onClose, stats }: VictoryOverlayProps) {
   const [confetti, setConfetti] = useState<ConfettiPiece[]>([]);
   const [showText, setShowText] = useState(false);
 
@@ -88,28 +93,28 @@ export default function VictoryOverlay({ isVisible, onClose }: VictoryOverlayPro
           <div className="absolute inset-0 blur-3xl bg-success-500/30 rounded-full" />
 
           {/* Main text */}
-          <h1 className="relative text-8xl md:text-9xl font-black tracking-tight animate-victory-pulse">
-            <span className="victory-text">SUDO WON</span>
+          <h1 className="relative text-7xl md:text-8xl font-black tracking-tight animate-victory-pulse">
+            <span className="victory-text">SUDOS!</span>
           </h1>
 
           {/* Subtitle */}
           <p className="mt-6 text-2xl text-dark-300 animate-fade-in">
-            Synthetic data generation complete!
+            Seeds packaged and ready for download
           </p>
 
           {/* Stats */}
           <div className="mt-8 flex justify-center gap-8 animate-slide-up">
             <div className="text-center">
-              <div className="text-4xl font-bold text-primary-400">100%</div>
-              <div className="text-sm text-dark-400">Complete</div>
+              <div className="text-4xl font-bold text-success-400">{stats?.tablesSeeded ?? 0}</div>
+              <div className="text-sm text-dark-400">Tables Seeded</div>
             </div>
             <div className="text-center">
-              <div className="text-4xl font-bold text-success-400">0</div>
-              <div className="text-sm text-dark-400">Errors</div>
+              <div className="text-4xl font-bold text-primary-400">{stats?.totalRows?.toLocaleString() ?? 0}</div>
+              <div className="text-sm text-dark-400">Rows Generated</div>
             </div>
             <div className="text-center">
-              <div className="text-4xl font-bold text-accent-400">Secure</div>
-              <div className="text-sm text-dark-400">Privacy</div>
+              <div className="text-4xl font-bold text-warning-400">{stats?.tablesSkipped ?? 0}</div>
+              <div className="text-sm text-dark-400">Skipped</div>
             </div>
           </div>
 

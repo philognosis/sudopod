@@ -103,8 +103,32 @@ export interface PipelineStatusResponse {
   skipped_table_names: string[];
   tables_completed: number;
   total_rows_generated: number;
+  output_location?: string;
+  output_files?: Record<string, string[]>;
   error_message?: string;
   sudo_won: boolean;
+}
+
+export interface JobHistoryItem {
+  id: string;
+  source_id: string;
+  source_name: string;
+  status: string;
+  rows_generated: number;
+  output_location: string | null;
+  result: {
+    tables_with_data?: number;
+    tables_skipped?: number;
+    tables_completed?: number;
+    total_rows_generated?: number;
+    output_files?: Record<string, string[]>;
+    sudo_won?: boolean;
+  } | null;
+  table_statuses: { table_name: string; rows: number }[] | null;
+  error_message: string | null;
+  created_at: string | null;
+  started_at: string | null;
+  completed_at: string | null;
 }
 
 export interface HealthResponse {
@@ -188,6 +212,15 @@ export const api = {
       method: "POST",
     });
     return handleResponse(response);
+  },
+
+  async getSourceJobs(sourceId: string): Promise<JobHistoryItem[]> {
+    const response = await fetch(`${API_BASE_URL}/api/v1/sources/${sourceId}/jobs`);
+    return handleResponse(response);
+  },
+
+  getDownloadUrl(jobId: string, filename: string): string {
+    return `${API_BASE_URL}/api/v1/jobs/${jobId}/download/${filename}`;
   },
 };
 

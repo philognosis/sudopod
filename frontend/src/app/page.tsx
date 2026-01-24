@@ -410,17 +410,23 @@ export default function Dashboard() {
     if (isDemoMode) {
       setStages(DEMO_STAGES.map(s => ({ ...s, status: "pending" as const, progress: 0 })));
       setTables(DEMO_TABLES.map(t => ({ ...t, status: "pending" as const, rowsGenerated: 0, progress: 0 })));
-    } else {
-      setStages(INITIAL_STAGES);
-      setTables([]);
+      setOverallProgress(0);
     }
-    setOverallProgress(0);
+    // In live mode: keep stages, tables, and pipelineStats visible
   };
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
       {/* Victory Overlay */}
-      <VictoryOverlay isVisible={showVictory} onClose={handleCloseVictory} />
+      <VictoryOverlay
+        isVisible={showVictory}
+        onClose={handleCloseVictory}
+        stats={pipelineStats ? {
+          tablesSeeded: pipelineStats.tablesSeeded,
+          totalRows: pipelineStats.totalRowsGenerated,
+          tablesSkipped: pipelineStats.tablesSkipped,
+        } : undefined}
+      />
 
       {/* Add Source Modal */}
       <AddSourceModal
@@ -530,7 +536,9 @@ export default function Dashboard() {
         {/* Left column - Data Sources */}
         <div className="lg:col-span-1 space-y-4">
           <div className="flex items-center justify-between mb-2">
-            <h3 className="text-lg font-semibold text-dark-200">Data Sources</h3>
+            <a href="/sources" className="text-lg font-semibold text-dark-200 hover:text-primary-400 transition-colors">
+              Data Sources &rsaquo;
+            </a>
             <Button
               variant="ghost"
               size="sm"

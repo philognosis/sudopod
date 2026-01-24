@@ -23,6 +23,8 @@ from ..models.schemas import (
 )
 from .pipeline import pipeline_orchestrator, PipelineEventType
 from .data_source_service import data_source_service
+from ..core.database import get_db_session
+from ..db.models import GenerationJobModel
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +128,73 @@ class GenerationService:
 
         return job
 
+    def _persist_job_to_db(self, job: GenerationJob, pipeline_status: PipelineStatus):
+        """Persist completed job to database."""
+        try:
+            with get_db_session() as db:
+                # Check if already persisted
+                existing = db.query(GenerationJobModel).filter(
+                    GenerationJobModel.id == job.id
+                ).first()
+                if existing:
+                    # Update existing record
+                    existing.status = job.status.value
+                    existing.rows_generated = pipeline_status.total_rows_generated
+                    existing.output_location = pipeline_status.output_location
+                    existing.completed_at = pipeline_status.completed_at
+                    existing.current_stage = pipeline_status.current_stage.value if hasattr(pipeline_status.current_stage, 'value') else str(pipeline_status.current_stage)
+                    existing.progress = 100.0 if pipeline_status.sudo_won else 0.0
+                    existing.error_message = pipeline_status.error_message
+                    existing.result_json = {
+                        "tables_with_data": pipeline_status.tables_with_data,
+                        "tables_skipped": pipeline_status.tables_skipped,
+                        "skipped_table_names": pipeline_status.skipped_table_names,
+                        "tables_completed": pipeline_status.tables_completed,
+                        "total_rows_generated": pipeline_status.total_rows_generated,
+                        "output_files": pipeline_status.output_files,
+                        "sudo_won": pipeline_status.sudo_won,
+                    }
+                    existing.table_statuses_json = [
+                        {"table_name": t.table_name, "rows": t.rows_processed}
+                        for stage in pipeline_status.stages if stage.stage.value == "seeding"
+                        for t in stage.tables
+                    ]
+                    db.commit()
+                else:
+                    # Create new record
+                    job_model = GenerationJobModel(
+                        id=job.id,
+                        source_id=job.source_id,
+                        status=job.status.value,
+                        view_type="dev_test",
+                        rows_generated=pipeline_status.total_rows_generated,
+                        output_location=pipeline_status.output_location,
+                        current_stage=pipeline_status.current_stage.value if hasattr(pipeline_status.current_stage, 'value') else str(pipeline_status.current_stage),
+                        progress=100.0 if pipeline_status.sudo_won else 0.0,
+                        started_at=pipeline_status.started_at,
+                        completed_at=pipeline_status.completed_at,
+                        error_message=pipeline_status.error_message,
+                        result_json={
+                            "tables_with_data": pipeline_status.tables_with_data,
+                            "tables_skipped": pipeline_status.tables_skipped,
+                            "skipped_table_names": pipeline_status.skipped_table_names,
+                            "tables_completed": pipeline_status.tables_completed,
+                            "total_rows_generated": pipeline_status.total_rows_generated,
+                            "output_files": pipeline_status.output_files,
+                            "sudo_won": pipeline_status.sudo_won,
+                        },
+                        table_statuses_json=[
+                            {"table_name": t.table_name, "rows": t.rows_processed}
+                            for stage in pipeline_status.stages if stage.stage.value == "seeding"
+                            for t in stage.tables
+                        ],
+                    )
+                    db.add(job_model)
+                    db.commit()
+                logger.info(f"Persisted job {job.id} to database")
+        except Exception as e:
+            logger.error(f"Failed to persist job to DB: {e}")
+
     def get_job(self, job_id: str) -> Optional[GenerationJob]:
         """Get job by ID"""
         job = self._jobs.get(job_id)
@@ -136,24 +205,56 @@ class GenerationService:
                 job.pipeline_status = pipeline_status
 
                 # Update job status based on pipeline
-                if pipeline_status.sudo_won:
+                if pipeline_status.sudo_won and job.status != JobStatus.COMPLETED:
                     job.status = JobStatus.COMPLETED
                     job.completed_at = pipeline_status.completed_at
-                elif pipeline_status.overall_status.value == "failed":
+                    self._persist_job_to_db(job, pipeline_status)
+                elif pipeline_status.overall_status.value == "failed" and job.status != JobStatus.FAILED:
                     job.status = JobStatus.FAILED
                     job.error_message = pipeline_status.error_message
+                    self._persist_job_to_db(job, pipeline_status)
 
         return job
 
-    def get_all_jobs(self) -> List[GenerationJob]:
-        """Get all jobs"""
-        return list(self._jobs.values())
+    def get_all_jobs(self) -> List[dict]:
+        """Get all jobs from database"""
+        try:
+            with get_db_session() as db:
+                models = db.query(GenerationJobModel).order_by(
+                    GenerationJobModel.created_at.desc()
+                ).all()
+                return [m.to_dict() for m in models]
+        except Exception as e:
+            logger.error(f"Failed to get jobs from DB: {e}")
+            return []
+
+    def get_jobs_for_source(self, source_id: str) -> List[dict]:
+        """Get all jobs for a specific data source"""
+        try:
+            with get_db_session() as db:
+                models = db.query(GenerationJobModel).filter(
+                    GenerationJobModel.source_id == source_id
+                ).order_by(GenerationJobModel.created_at.desc()).all()
+                return [m.to_dict() for m in models]
+        except Exception as e:
+            logger.error(f"Failed to get jobs for source {source_id}: {e}")
+            return []
 
     def get_job_status(self, job_id: str) -> Optional[PipelineStatus]:
         """Get detailed pipeline status for a job"""
         job = self._jobs.get(job_id)
         if job and job.pipeline_status:
-            return pipeline_orchestrator.get_status(job.pipeline_status.job_id)
+            status = pipeline_orchestrator.get_status(job.pipeline_status.job_id)
+            # Persist on completion if not already done
+            if status and status.sudo_won and job.status != JobStatus.COMPLETED:
+                job.status = JobStatus.COMPLETED
+                job.completed_at = status.completed_at
+                self._persist_job_to_db(job, status)
+            elif status and status.overall_status.value == "failed" and job.status != JobStatus.FAILED:
+                job.status = JobStatus.FAILED
+                job.error_message = status.error_message
+                self._persist_job_to_db(job, status)
+            return status
         return None
 
     def get_generated_data(

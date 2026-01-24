@@ -226,11 +226,14 @@ class SyntheticPipeline:
             # Stage 8: Seeding (Generation)
             await self._stage_seeding()
 
+            # Persist generated data to CSV + JSON files
+            await self._persist_output()
+
             # Stage 9: Validation
             await self._stage_validation()
 
             # Complete!
-            self._update_stage(PipelineStage.COMPLETED, StageStatus.COMPLETED, "Sudo Won!")
+            self._update_stage(PipelineStage.COMPLETED, StageStatus.COMPLETED, "Sudos! Seeds packaged.")
             self.status.overall_status = StageStatus.COMPLETED
             self.status.completed_at = datetime.utcnow()
             self.status.sudo_won = True
@@ -683,6 +686,65 @@ class SyntheticPipeline:
             "stage": "seeding",
             "total_rows": self.status.total_rows_generated
         })
+
+    async def _persist_output(self):
+        """Write generated data to CSV and JSON files."""
+        import csv
+        import json as json_lib
+        import os
+
+        if not self.generated_data:
+            logger.warning("No generated data to persist")
+            return
+
+        output_base = os.environ.get("OUTPUT_DIR", "./outputs")
+        job_dir = os.path.join(output_base, self.job_id)
+        os.makedirs(job_dir, exist_ok=True)
+
+        output_files = {}
+
+        for table_name, rows in self.generated_data.items():
+            if not rows:
+                continue
+
+            # Write CSV
+            csv_path = os.path.join(job_dir, f"{table_name}.csv")
+            with open(csv_path, "w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=rows[0].keys())
+                writer.writeheader()
+                for row in rows:
+                    writer.writerow({k: str(v) if v is not None else "" for k, v in row.items()})
+
+            # Write JSON
+            json_path = os.path.join(job_dir, f"{table_name}.json")
+            with open(json_path, "w", encoding="utf-8") as f:
+                json_lib.dump(rows, f, indent=2, default=str)
+
+            output_files[table_name] = [f"{table_name}.csv", f"{table_name}.json"]
+
+        # Write manifest
+        manifest = {
+            "job_id": self.job_id,
+            "source_id": self.source.id,
+            "source_name": self.source.name,
+            "generated_at": datetime.utcnow().isoformat(),
+            "total_tables": self.status.tables_with_data,
+            "tables_skipped": self.status.tables_skipped,
+            "skipped_table_names": self.status.skipped_table_names,
+            "total_rows": self.status.total_rows_generated,
+            "tables": {
+                name: {"rows": len(self.generated_data.get(name, [])), "files": files}
+                for name, files in output_files.items()
+            },
+        }
+        manifest_path = os.path.join(job_dir, "manifest.json")
+        with open(manifest_path, "w", encoding="utf-8") as f:
+            json_lib.dump(manifest, f, indent=2)
+
+        self.status.output_location = job_dir
+        self.status.output_files = output_files
+
+        logger.info(f"Persisted output to {job_dir}: {len(output_files)} tables")
 
     async def _stage_validation(self):
         """Stage 9: Validate generated data"""

@@ -288,6 +288,8 @@ class PipelineStatus(BaseModel):
     skipped_table_names: List[str] = Field(default_factory=list)
     tables_completed: int = 0
     total_rows_generated: int = 0
+    output_location: Optional[str] = None
+    output_files: Dict[str, List[str]] = Field(default_factory=dict)  # table -> [csv_path, json_path]
     error_message: Optional[str] = None
     sudo_won: bool = False  # Victory flag!
 

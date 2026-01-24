@@ -3,11 +3,12 @@ API Routes for Synthetix Foundry
 """
 
 import logging
+import os
 from typing import List, Optional
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, BackgroundTasks, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, FileResponse
 from pydantic import BaseModel
 
 from ..models.schemas import (
@@ -244,6 +245,39 @@ async def cancel_job(job_id: str):
     if generation_service.cancel_job(job_id):
         return {"message": "Job cancelled"}
     raise HTTPException(status_code=400, detail="Cannot cancel job")
+
+
+@router.get("/jobs/{job_id}/download/{filename}")
+async def download_file(job_id: str, filename: str):
+    """Download a generated file (CSV or JSON)"""
+    output_dir = os.environ.get("OUTPUT_DIR", "./outputs")
+    file_path = os.path.join(output_dir, job_id, filename)
+
+    # Security: prevent directory traversal
+    real_path = os.path.realpath(file_path)
+    real_output = os.path.realpath(output_dir)
+    if not real_path.startswith(real_output):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    if not os.path.exists(file_path):
+        raise HTTPException(status_code=404, detail="File not found")
+
+    media_type = "text/csv" if filename.endswith(".csv") else "application/json"
+    return FileResponse(
+        file_path,
+        media_type=media_type,
+        filename=filename,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
+    )
+
+
+@router.get("/sources/{source_id}/jobs")
+async def get_source_jobs(source_id: str):
+    """Get all generation jobs for a data source"""
+    if settings.demo_mode:
+        return []
+
+    return generation_service.get_jobs_for_source(source_id)
 
 
 # ============== WebSocket for Real-time Updates ==============
